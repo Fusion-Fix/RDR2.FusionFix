@@ -69,6 +69,24 @@ bool open(HMODULE self) {
     std::lock_guard lock(g_mutex);
 
     for (const auto& candidate : candidate_paths(self)) {
+        // Keep the session before this one.
+        //
+        // Opening with trunc means a single restart destroys the log, and the
+        // logs that matter are the ones recorded over a long session and read
+        // hours later. That went wrong once already: three hours of eviction
+        // data existed, was read, and was gone by the time it was analysed --
+        // and a game started for any reason in between is enough to do it.
+        //
+        // Rolling costs one rename. plugin.prev.log is overwritten each time,
+        // so this keeps exactly one generation and never grows without bound.
+        std::error_code ec;
+        if (std::filesystem::exists(candidate, ec) &&
+            std::filesystem::file_size(candidate, ec) > 0) {
+            std::filesystem::path previous = candidate;
+            previous.replace_filename(L"plugin.prev.log");
+            std::filesystem::rename(candidate, previous, ec);
+        }
+
         g_file.open(candidate, std::ios::out | std::ios::trunc);
         if (g_file.is_open()) {
             g_path = candidate.wstring();
