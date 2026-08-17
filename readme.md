@@ -1,32 +1,169 @@
-# {{PROJECT_NAME}}
+# RedDeadRedemption2.FusionFix
 
-> A fix/enhancement mod for [Game Name].
+Fixes for Red Dead Redemption 2, applied at runtime. No game files are modified.
 
-## Installation
+Ultrawide support is what it does today; the list below is meant to grow.
 
-1. Download the latest release from the [Releases]({{REPO_URL}}/releases/latest) page.
-2. Extract the archive into the game root directory.
-3. Launch the game.
+## Install
 
-## Building from Source
+Extract the release archive into the game folder, next to `RDR2.exe`. It
+already contains the ASI loader, so there is nothing else to download.
 
-Requirements:
-- Visual Studio 2022 or 2026 (with C++ desktop workload)
-- Git (for submodule checkout)
+That is all. The `.ini` lands next to the plugin and only matters wider than
+21:9.
 
-```bat
-git clone --recurse-submodules {{REPO_URL}}
-cd {{PROJECT_NAME}}
-premake5.bat
+The loader ships as `version.dll` rather than `dinput8.dll` on purpose:
+ScriptHookRDR2 occupies the `dinput8.dll` slot, and taking it would break it.
+
+On a 16:9 display nothing is touched — the bars there are the game as intended.
+
+## What it fixes
+
+### Ultrawide support
+
+Cutscenes lose their black bars and keep the framing they were shot with.
+
+![Three 21:9 frames: the game as shipped with bars, a bar-removal-only mod showing extra scene, and this fix showing the original framing across the full screen](docs/comparison.svg)
+
+Other bar removers stop at the bars, which leaves the camera where it was and
+simply shows more of the scene than the shot was composed for. This one narrows
+the field of view by exactly the amount that makes the full screen show what the
+boxed-in window used to, so the composition stays the one the shot was built
+around.
+
+<details>
+<summary><b>Black bars in cutscenes</b> — removed, with the original framing kept</summary>
+
+On ultrawide the game boxes cutscenes in on all four sides. At 3440x1440 that is
+440 px of side bar and 175 px of top bar, leaving 2560x1090 of the screen in use.
+
+Removing the bars alone would reveal the rest of the frame, which the game
+renders but never composed for: the horizontal field of view jumps from 72.7° to
+89.4°. Instead the vertical field of view is narrowed by exactly the amount that
+makes the full screen show what the boxed-in window used to.
+
+The correction blends in and out with the game's own bar animation, so the
+transition follows the bars rather than snapping.
+[The derivation and the runtime chain](docs/how-it-works.md)
+</details>
+
+<details>
+<summary><b>Bars in the pause menu, shops and photo mode</b> — removed</summary>
+
+RDR2 has two separate bar systems, and this is the second one. It ignores
+everything that switches the first one off, which is why other fixes reach it
+only by disabling the function outright.
+[How it was found](docs/how-it-works.md)
+</details>
+
+<details>
+<summary><b>Bars after the intro video</b> — removed</summary>
+
+The scene following the intro video switches its bars on without any animation,
+and every part of the normal letterbox measures innocent there. It turned out to
+be the same second system as the menus. [The trail](docs/how-it-works.md)
+</details>
+
+<details>
+<summary><b>Smearing at the screen edges</b> — fixed</summary>
+
+The intro video and the full-screen photographic overlays are 16:9 images. Once
+the bars are gone, the sampler runs out of image and repeats the edge pixels
+across the rest of the screen. They are scaled to cover the width instead,
+keeping their proportions. [Why cover and not stretch](docs/how-it-works.md)
+</details>
+
+<details>
+<summary><b>Jumps and flashes at transitions</b> — mostly fixed</summary>
+
+The picture used to hop for a frame as cutscenes began and ended, because the
+plugin recognised its own corrections by value and the game hands them back
+slightly changed. It now recognises them by where they came from, which is exact.
+
+A single frame can still go uncorrected at a camera cut, most visible when two
+shots differ a lot in field of view. [Five attempts, and what finally
+worked](docs/how-it-works.md)
+</details>
+
+<details>
+<summary><b>The cinematic camera</b> — corrected, including the cut into the shot</summary>
+
+The manual cinematic camera in free roam is corrected like any cutscene camera,
+and reaches its corrected field of view on the frame it appears rather than one
+frame later.
+</details>
+
+<details>
+<summary><b>32:9 and wider</b> — the composition is kept, and you choose what happens to the rest</summary>
+
+21:9 is almost exactly the 2.35:1 frame cutscenes are composed for, so the
+corrected picture fills the screen. 32:9 is wider than the composition itself.
+
+![Three 32:9 frames: the game as shipped with bars on all four sides, the same shot framed by side bars, and the same shot expanded to both edges](docs/comparison-32-9.svg)
+
+```ini
+[MAIN]
+ExpandCutscenesSideways = 0
 ```
 
-Open `build/{{PROJECT_NAME}}.slnx` in Visual Studio and build.
+`0` covers the extra width with black bars: you see the shot as it was framed.
+`1` shows what is there instead, which is more scene than anyone composed. Copy
+`RedDeadRedemption2.FusionFix.ini` next to the plugin to change it; without the
+file you get `0`.
+</details>
 
-## Contributing
+## Known limits
 
-Pull requests are welcome. Please open an issue first to discuss what you would like to change.
-See [CONTRIBUTING.md](CONTRIBUTING.md) for workflow and reverse-engineering note conventions.
+A single frame can go uncorrected at a camera cut, most visible when the two
+shots differ a lot in field of view.
+[What was ruled out, and what is left](docs/how-it-works.md)
+
+## For the curious
+
+- [How it works](docs/how-it-works.md) — the runtime chain, and every approach
+  that failed on the way there
+- [Measurements](docs/measurements.md) — the numbers taken out of the running
+  game
+- [Packing](docs/packing.md) — RDR2.exe is Arxan-packed, so none of this can be
+  found in the file on disk
+- [Testing](docs/testing.md) — where other bar removers are reported to break,
+  and what has been checked here
+
+The plugin writes a log to `%LOCALAPPDATA%\RedDeadRedemption2.FusionFix\`, which
+is the first thing to look at if something behaves oddly.
+
+## Building
+
+MSVC, x64. MinHook is the only dependency and premake clones it for you.
+
+```powershell
+premake5 vs2026 --with-version=0.6.2
+msbuild -m build\RedDeadRedemption2.FusionFix.slnx /property:Configuration=Release /property:Platform=x64
+bin\Release\scanner_test.exe
+```
+
+`scanner_test` checks the pattern scanner, the framing maths and the image
+dumper against known values — 74 assertions, no framework, no game needed. It
+is worth running: several of the numbers in [docs/](docs/measurements.md) are
+pinned by it.
+
+## How this was built
+
+The code was written by Claude, using the Opus 5 model, from reverse engineering
+done together with the maintainer, who directed the work and tested every build
+in the running game.
+
+The standard is the same either way: nothing ships on a hunch. Every fix was
+measured in the game before and after, and several plausible ones were reverted
+because the measurement said they did not help. Those are written up in
+[docs/](docs/how-it-works.md) beside the ones that worked, along with the known
+limits — so the reasoning can be checked rather than taken on trust.
+
+## Credits
+
+The two signatures used to locate the letterbox state were lifted from
+`RDR2NoBlackBars.asi`, which carries them as plaintext strings in its binary.
 
 ## License
 
-[{{LICENSE_SPDX}}](license)
+GPL-3.0, see [license](license).

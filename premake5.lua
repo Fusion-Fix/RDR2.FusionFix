@@ -4,15 +4,15 @@ newoption {
     description = "Current version",
 }
 
-workspace "{{PROJECT_NAME}}"
+workspace "RedDeadRedemption2.FusionFix"
    configurations { "Release", "Debug" }
-   architecture "{{ARCHITECTURE}}"
+   architecture "x64"
    location "build"
    cppdialect "C++latest"
    buildoptions { "/dxifcInlineFunctions- /Zc:__cplusplus /utf-8" }
    staticruntime "On"
    multiprocessorcompile ("On")
-   startproject "{{PROJECT_NAME}}"
+   startproject "RedDeadRedemption2.FusionFix"
 
    local major = os.date("%d")
    local minor = os.date("%m")
@@ -79,18 +79,18 @@ workspace "{{PROJECT_NAME}}"
       targetdir ("bin")
    end
 
-project "{{PROJECT_NAME}}"
-   kind "{{OUTPUT_KIND}}"
+project "RedDeadRedemption2.FusionFix"
+   kind "SharedLib"
    language "C++"
    targetdir "bin/%{cfg.buildcfg}"
-   targetextension "{{TARGET_EXTENSION}}"
+   targetextension ".asi"
    characterset ("Unicode")
 
-   defines { "rsc_CompanyName=\"{{PROJECT_NAME}}\"" }
-   defines { "rsc_LegalCopyright=\"{{LICENSE_SPDX}}\""}
+   defines { "rsc_CompanyName=\"RedDeadRedemption2.FusionFix\"" }
+   defines { "rsc_LegalCopyright=\"GPL-3.0\""}
    defines { "rsc_InternalName=\"%{prj.name}\"", "rsc_ProductName=\"%{prj.name}\"", "rsc_OriginalFilename=\"%{cfg.buildtarget.name}\"" }
-   defines { "rsc_FileDescription=\"{{PROJECT_NAME}}\"" }
-   defines { "rsc_UpdateUrl=\"{{REPO_URL}}\"" }
+   defines { "rsc_FileDescription=\"RedDeadRedemption2.FusionFix\"" }
+   defines { "rsc_UpdateUrl=\"https://github.com/Fusion-Fix/RedDeadRedemption2.FusionFix\"" }
    defines { "rsc_FileVersion_MAJOR=" .. major }
    defines { "rsc_FileVersion_MINOR=" .. minor }
    defines { "rsc_FileVersion_BUILD=" .. build }
@@ -100,14 +100,78 @@ project "{{PROJECT_NAME}}"
    defines { "rsc_GitSHA1=\"" .. githash .. "\"" }
    defines { "rsc_GitSHA1W=L\"" .. githash .. "\"" }
    defines { "_CRT_SECURE_NO_WARNINGS" }
+   defines { "WIN32_LEAN_AND_MEAN", "NOMINMAX" }
+   defines { "PLUGIN_VERSION=\"" .. major .. "." .. minor .. "." .. build .. "\"" }
 
    includedirs { "source" }
-   includedirs { "source/includes" }
    files { "source/**.h", "source/**.hpp", "source/**.cpp", "source/**.hxx", "source/**.ixx" }
    files { "source/resources/Versioninfo.rc" }
 
    -- ##BEGIN_EXTERNAL_SUBMODULES## (managed by setup.py - do not edit this line)
    -- ##END_EXTERNAL_SUBMODULES## (managed by setup.py - do not edit this line)
 
+   -- MinHook, fetched rather than vendored or submoduled.
+   --
+   -- There are no submodules in this repo for now, and premake has no
+   -- equivalent of CMake's FetchContent, so it is a clone pinned to a tag.
+   -- Compiled from source rather than linked as a library: MinHook's own
+   -- CMakeLists asks for cmake_minimum_required(3.0.2), which CMake 4.x
+   -- rejects outright, and four .c files are not worth a build system.
+   --
+   -- hde32.c is deliberately absent -- this is x64 only.
+   local kMinHookTag = "v1.3.4"
+
+   if not os.isdir("external/minhook/src") then
+      print("MinHook not found, cloning " .. kMinHookTag .. " into external/minhook")
+      os.mkdir("external")
+      -- advice.detachedHead off: cloning a tag always detaches, and six lines
+      -- of git explaining that is not news to anyone reading build output.
+      local ok = os.execute("git -c advice.detachedHead=false clone --depth 1" ..
+                            " --branch " .. kMinHookTag ..
+                            " --quiet https://github.com/TsudaKageyu/minhook.git" ..
+                            " external/minhook")
+      if not ok or not os.isdir("external/minhook/src") then
+         error("could not clone MinHook -- clone it by hand into external/minhook")
+      end
+   end
+
+   includedirs { "external/minhook/include" }
+   files {
+      "external/minhook/src/buffer.c",
+      "external/minhook/src/hook.c",
+      "external/minhook/src/trampoline.c",
+      "external/minhook/src/hde/hde64.c",
+   }
+
+   links { "version" }
+
    -- Set game install path here for local debugging (not committed):
    -- setpaths("C:/Games/GameName/", "Game.exe", "plugins/")
+
+-- The self-test: the pattern scanner, the framing maths and the image dumper,
+-- checked against known values. No framework, no game required.
+--
+-- It is a build target rather than a script because of what happened when it
+-- was not: it existed, it passed, and it was four days out of date, which is
+-- worse than having no test at all because it still looks like evidence.
+--
+-- Only the translation units it actually pulls in -- linking all of source/
+-- would drag in dllmain and MinHook for nothing.
+project "scanner_test"
+   kind "ConsoleApp"
+   language "C++"
+   targetdir "bin/%{cfg.buildcfg}"
+   characterset ("Unicode")
+
+   defines { "_CRT_SECURE_NO_WARNINGS", "WIN32_LEAN_AND_MEAN", "NOMINMAX" }
+
+   includedirs { "source" }
+   files {
+      "tests/scanner_test.cpp",
+      "source/mem.cpp",
+      "source/log.cpp",
+      "source/dump.cpp",
+      "source/hunt.cpp",
+   }
+
+   links { "version", "psapi" }

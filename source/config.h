@@ -1,0 +1,43 @@
+#pragma once
+
+#include <windows.h>
+
+#include <filesystem>
+
+// Settings read from RedDeadRedemption2.FusionFix.ini.
+//
+// The scope differs per setting, and the file says so for each one.
+// ExpandCutscenesSideways is consulted only above framing::kUltrawideThreshold;
+// RemoveAllBlackBars applies to every resolution. That was worth stating in
+// three places, because until the second setting arrived "this file is for wide
+// displays only" was true of the whole file and read like a guarantee.
+//
+// A missing or malformed file is still harmless: the defaults are the
+// conservative behaviour in both cases.
+namespace config {
+
+struct Settings {
+    // Behaviour for aspect ratios wider than 21:9.
+    //
+    // false (the recommended default): black bars on the left and right, the
+    // intended composition kept intact.
+    //
+    // true: expand the cutscene sideways instead, which shows scene the shot was
+    // never framed to include.
+    bool expand_cutscenes_sideways = false;
+};
+
+// Looks next to the plugin first, because that is where people expect a mod's
+// ini to be, and falls back to the log directory, which the game process can
+// certainly read. A missing file is not an error: the defaults are the
+// recommended settings.
+//
+// Logs the path it used, every setting it understood, and every line it did not.
+// After the fov.txt episode -- where a file appeared to exist, was looked for in
+// the right place, and still could not be found because it had been written into
+// a sandbox -- nothing here is assumed to work silently.
+Settings load(HMODULE self);
+
+[[nodiscard]] const Settings& current();
+
+}  // namespace config
