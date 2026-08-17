@@ -130,7 +130,7 @@ std::atomic<bool> g_weight_rising{false};
 // on one of their lines -- but together they write several thousand lines per
 // cutscene, which is a diagnostic instrument and not something to ship. Same
 // treatment as the watchpoint: left whole, switched off, one constant away.
-constexpr bool kTraceDecisions = false;
+constexpr bool kTraceDecisions = true;
 
 // Correct inside the focal-length clamp as well as in ApplyCameraState. See the
 // long note in clamp_detour. The failure mode is a picture that is too narrow.
@@ -1791,7 +1791,17 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
         // every call is logged for a while, both the corrected and the skipped,
         // with everything that feeds the decision. Two consecutive frames of one
         // flip, side by side, is the measurement that has been missing.
-        if (kTraceDecisions && weight > 0.0f && shader_now != 0.0f) {
+        // The trailing window is included deliberately.
+        //
+        // Two of the reported flashes are at a transition rather than inside a
+        // settled scene -- the cut from gameplay into the manual cinematic
+        // camera, and the frame where a cutscene hands back. At both of those
+        // the weight is at or near zero, so an arming condition of weight > 0
+        // is shut exactly when the symptom happens. That is the same mistake
+        // the screen trace made before it grew its two-second trail.
+        if (kTraceDecisions && shader_now != 0.0f &&
+            (weight > 0.0f ||
+             GetTickCount64() < g_trail_until.load(std::memory_order_relaxed))) {
             const float last = g_flip_last_shader.exchange(shader_now, std::memory_order_relaxed);
             if (last != 0.0f && std::fabs(shader_now - last) > 1.0f) {
                 g_flip_budget.store(kFlipTrace, std::memory_order_relaxed);
@@ -2556,6 +2566,17 @@ void clamp_detour(std::uintptr_t camera) {
 
 bool install(const std::vector<mem::NamedRegion>& sections, const mem::Region& module,
              std::uintptr_t anchor, const Config& config) {
+    // Say so in the log, at the top, unmistakably.
+    //
+    // Two conclusions in this project were drawn from runs that turned out to
+    // be using a different build than assumed. A trace build looks exactly like
+    // a release build in the game folder, and its log is the thing that gets
+    // read days later.
+    if (kTraceDecisions) {
+        logger::info("*** TRACE BUILD: FLIP and RINGHIT decision traces are ON. ***");
+        logger::info("*** Thousands of lines per cutscene. Not for normal play. ***");
+    }
+
     g_config = config;
     g_module_base = module.base;
     g_shader_fov_addr = module.base + patterns::candidates::kDegreeCopyB;
