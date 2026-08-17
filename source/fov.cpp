@@ -130,7 +130,14 @@ std::atomic<bool> g_weight_rising{false};
 // on one of their lines -- but together they write several thousand lines per
 // cutscene, which is a diagnostic instrument and not something to ship. Same
 // treatment as the watchpoint: left whole, switched off, one constant away.
-constexpr bool kTraceDecisions = true;
+// Off for the eviction hunt.
+//
+// FLIP answers "which decision, and why" and it is what solved the fade-out
+// drift. It also writes thirty-five thousand lines in five minutes, and the
+// question now is a different one: does a slot eviction sit next to a frame
+// that went uncorrected? That needs hours of play and a readable log, not a
+// dense one. Everything below stays on and its budgets go up instead.
+constexpr bool kTraceDecisions = false;
 
 // Correct inside the focal-length clamp as well as in ApplyCameraState. See the
 // long note in clamp_detour. The failure mode is a picture that is too narrow.
@@ -309,7 +316,11 @@ constexpr float kRenderedMiss = 1.0f;
 // Raised for long sessions: since this counts per camera it no longer fires on
 // every shot change, so each line is a real event and running out of budget
 // halfway through an evening would hide exactly the late ones worth having.
-constexpr unsigned kMaxMissLines = 600;
+// 20000 instead of 600, for the eviction hunt. All three budgets below were at
+// their cap in the five-minute run, which means the counts in that log are
+// floors and not totals -- exactly the thing that cannot be reasoned from.
+// With FLIP off there is room for them.
+constexpr unsigned kMaxMissLines = 20000;
 std::atomic<unsigned> g_miss_lines{0};
 std::atomic<float> g_last_our_output{0.0f};
 
@@ -318,7 +329,7 @@ std::atomic<unsigned> g_screen_lines{0};
 std::atomic<float> g_last_screen{0.0f};
 std::atomic<float> g_prev_weight{0.0f};
 
-constexpr unsigned kMaxNocorrLines = 300;
+constexpr unsigned kMaxNocorrLines = 20000;
 std::atomic<unsigned> g_nocorr_lines{0};
 
 constexpr std::uint32_t kTagMask = 0x000000FFu;
@@ -1439,8 +1450,30 @@ std::atomic<int> g_ramp_trace{0};
 std::atomic<unsigned long long> g_dst_clock{0};
 std::atomic<unsigned long long> g_dst_used[kMaxDestinations]{};
 std::atomic<unsigned long long> g_dst_evictions{0};
-constexpr unsigned long long kMaxEvictionLines = 60;
+constexpr unsigned long long kMaxEvictionLines = 20000;
 std::atomic<unsigned long long> g_evictions_logged{0};
+
+// When each slot was last evicted, on the same clock the table already keeps.
+//
+// This is what turns the eviction story into a testable claim. Both suspect
+// lines below print the distance from here, so "uncorrected, and this slot was
+// evicted eleven calls ago" and "uncorrected, never evicted" become two visibly
+// different things. Until now they looked identical in the log, which is why
+// the story survived this long without ever being confirmed or killed.
+std::atomic<unsigned long long> g_dst_evicted_at[kMaxDestinations]{};
+
+// Reads as "evicted N calls ago", or an empty field when it never was.
+std::string evicted_ago(std::size_t slot) {
+    if (slot >= kMaxDestinations) {
+        return "  slot -";
+    }
+    const unsigned long long at = g_dst_evicted_at[slot].load(std::memory_order_relaxed);
+    if (at == 0) {
+        return "  never evicted";
+    }
+    const unsigned long long now = g_dst_clock.load(std::memory_order_relaxed);
+    return std::format("  evicted {} call(s) ago", now - at);
+}
 
 bool is_stack_address(std::uintptr_t addr) {
     ULONG_PTR low = 0;
@@ -1488,6 +1521,7 @@ std::size_t record_destination(std::uintptr_t dst) {
         //
         // That is a good story and it is still only a story until this line
         // shows up next to a missed frame.
+        g_dst_evicted_at[slot].store(now, std::memory_order_relaxed);
         if (g_evictions_logged.fetch_add(1, std::memory_order_relaxed) < kMaxEvictionLines) {
             logger::info("EVICT slot {:<3} was 0x{:012X} (stack {})  now 0x{:012X} (stack {})",
                          slot, g_dst[slot], is_stack_address(g_dst[slot]) ? "yes" : "no ", dst,
@@ -1733,9 +1767,10 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
             std::strcmp(decision, "CORRECT") != 0 &&
             g_nocorr_lines.fetch_add(1, std::memory_order_relaxed) < kMaxNocorrLines) {
             logger::info("NOCORR w {:.4f}  slot {:<3} decision {:<8} in {:8.4f}  prev {:8.4f}"
-                         "  shader {:8.4f}",
+                         "  shader {:8.4f}{}",
                          weight, slot == kNoSlot ? -1 : static_cast<int>(slot), decision, original,
-                         previous_now, shader_now);
+                         previous_now, shader_now,
+                         slot == kNoSlot ? "  no slot" : evicted_ago(slot));
         }
 
         // Did the game render what we wrote?
@@ -1804,9 +1839,10 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
             if (ours != 0.0f && std::fabs(shader_now - ours) > kRenderedMiss &&
                 g_miss_lines.fetch_add(1, std::memory_order_relaxed) < kMaxMissLines) {
                 logger::info("MISS  w {:.4f}  slot {:<3} we wrote {:8.4f}, the picture shows"
-                             " {:8.4f}  (off by {:+.4f})  now correcting {:8.4f} -> {:8.4f}",
+                             " {:8.4f}  (off by {:+.4f})  now correcting {:8.4f} -> {:8.4f}{}",
                              weight, slot == kNoSlot ? -1 : static_cast<int>(slot), ours,
-                             shader_now, shader_now - ours, original, final_value);
+                             shader_now, shader_now - ours, original, final_value,
+                             slot == kNoSlot ? "  no slot" : evicted_ago(slot));
             }
         }
 
@@ -2609,6 +2645,9 @@ bool install(const std::vector<mem::NamedRegion>& sections, const mem::Region& m
     if (kTraceDecisions) {
         logger::info("*** TRACE BUILD: FLIP and RINGHIT decision traces are ON. ***");
         logger::info("*** Thousands of lines per cutscene. Not for normal play. ***");
+    } else if (kMaxEvictionLines > 60 || kMaxMissLines > 600 || kMaxNocorrLines > 300) {
+        logger::info("*** EVICTION HUNT BUILD: MISS, NOCORR and EVICT budgets raised. ***");
+        logger::info("*** Logging only, behaviour unchanged. Play a long session.    ***");
     }
 
     g_config = config;
