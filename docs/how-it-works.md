@@ -348,6 +348,66 @@ of them. Fixing it properly means identifying the rendered camera without the
 shader constant, which is a rebuild of the core decision rather than another
 adjustment.
 
+### Solved: the fade-out jump was our own reference standing still
+
+Through a fade-out the game walks the field of view up from our corrected value,
+about 0.0026° per frame. The echo test recognises a value as ours by comparing it
+against what we last wrote for that source — and a skipped frame writes nothing,
+so the reference stays put while the value moves. The gap accumulates until it
+crosses the window, which is relative at `ours * 1e-3`, or 0.039° at 39.32:
+
+```
+39.3190 * 1.001 = 39.3583          the threshold
+SCREEN w 0.4628   39.3541          still below it, skip-echo
+SCREEN w 0.4484   39.3593          above it -- CORRECT, and 35.1432 goes out
+```
+
+A value that was already ours was corrected a second time: 39.36 → 35.14 on
+screen, a 4.21° snap followed by half a second of crawling back.
+
+The window was never the problem, and widening it would have repeated the
+`kOursTolerance` mistake. The reference now follows the value while it keeps
+matching. The per-frame step is 0.0026° against a window of 0.039°, so a real
+camera change — a degree at the very least — still fails on the frame it happens.
+
+This is not `kRefreshRingEntry`, which was measured and broke the fade *in*. That
+drifted the ring, the history of our outputs, which has to stay fixed. This is
+the value in flight for a single source, which is all it was ever meant to be.
+
+Confirmed in play: the jump is gone, including the intro cutscene of "An American
+Pastoral Scene", which had resisted every earlier attempt. Largest frame-to-frame
+change on a ramp afterwards: 0.156°.
+
+### The zero guard makes the letterbox struct useless as a measuring stick
+
+Worth knowing before reaching for those fields again. The plugin decides how wide
+the display is from `kBarFractionDisplay`, which the game fills with
+`weight * (1 - k)/2`. That works right up until the plugin starts removing bars,
+because the zero guard never writes an exact 0 — it writes 1.0, or the game
+recomputes the bar from the target aspect and puts it straight back.
+
+So during suppression the field reads 1.0, and `1.0 / 0.5201 = 1.92` was being
+read as an aspect. The old code treated anything at or above 0.5 as 16:9, which
+switched every correction off, which put the bars back — a loop with our own
+output as its input. It showed up as bars returning in the cinematic camera,
+where each activation raises the weight past the measurement threshold.
+
+For a real display the fraction is `(1 - k)/2`: exactly 0 at 16:9, 0.128 at 21:9,
+and unable to reach 0.5 at any aspect. Anything above that is not a measurement
+of a narrow display, it is our own hand in the value, and the only honest reading
+is none at all.
+
+Both copies of the struct carry the guard, so switching from the drawn copy to
+the game's own does not help — that was tried first and changed nothing.
+
+When there is no reading the answer comes from the desktop metrics, and
+deliberately not from the last verdict. Freezing looks safer and is not: while
+the bars are suppressed there is never a reading, so a verdict of "wide" would
+hold for the rest of the session, and changing from 21:9 to 16:9 mid-game would
+leave the bars removed at 16:9. The metrics track a fullscreen resolution change,
+which is exactly that case, and a genuine reading overrides them the moment one
+exists — at 16:9 the field really is 0, so it measures itself correctly.
+
 ### Still open: the sustained jump at a cut inside the ramp
 
 One cutscene shows two hard jumps rather than a flash, and the log says they are
@@ -366,6 +426,11 @@ at weight 0.96.
 Whether 20.5340 was ever ours is not answerable from that log: the CORRECT lines
 run on a budget and none survives in that window. Settling it needs the ring
 match itself logged — which entry matched, and when it was written.
+
+Since the drift fix above, this no longer reproduces in play, and the two are
+plausibly the same fault seen at different weights. That is not proven: the
+measurement that would prove it was never taken, and the log it would have come
+from is gone. Treat it as open but not currently observable.
 
 ## Open: the 2D layer
 
