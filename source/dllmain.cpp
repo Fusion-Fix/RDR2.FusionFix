@@ -807,7 +807,23 @@ DWORD WINAPI worker(LPVOID) {
             if (g_letterbox_anchor != 0 &&
                 is_readable(g_letterbox_anchor + patterns::letterbox::kWeight, sizeof(float))) {
                 const float w = read_float(g_letterbox_anchor + patterns::letterbox::kWeight);
-                const float sides = read_float(g_letterbox_anchor + patterns::kDrawnBarDisplay);
+                // The game's own copy, not the drawn one.
+                //
+                // kDrawnBarDisplay is the second copy of the struct -- the one
+                // the drawing reads, and the one we overwrite ourselves to take
+                // the bars away. Measuring the display from it means measuring a
+                // value we just set to zero, which reads back as k = 1, which
+                // reads as "this is a 16:9 display", which switches the
+                // suppression off, which puts the bars back. That is the loop
+                // behind the bars returning in the cinematic camera: the log
+                // flips between 2.3889 and 1.7778 and back.
+                //
+                // The first copy is the game's own per-frame computation and
+                // nothing here touches it. fov.cpp has always read this one,
+                // which is why its k stayed correct at 0.744186 through the very
+                // session where this one collapsed to 16:9.
+                const float sides =
+                    read_float(g_letterbox_anchor + patterns::letterbox::kBarFractionDisplay);
                 const bool measurable = w > 0.5f;
                 if (measurable || !measured_from_game) {
                     double aspect = 0.0;
