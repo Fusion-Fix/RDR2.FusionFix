@@ -721,10 +721,6 @@ DWORD WINAPI worker(LPVOID) {
 
         bool side_bars_apply = false;
 
-        // Whether the aspect above came from the game's own bar height rather
-        // than from the desktop metrics. Not a latch on the decisions -- only on
-        // which source is allowed to answer.
-        bool measured_from_game = false;
 
         // Diagnostic, one shot per session. See the note further down; the
         // watchpoint stalls this thread for its duration, so it does not belong
@@ -800,10 +796,9 @@ DWORD WINAPI worker(LPVOID) {
             // -- and for that they are right in every ordinary case. If they are
             // wrong, the first cutscene overrides them a moment later.
             //
-            // Deliberately not a latch: measured_from_game only stops the seed
-            // from overriding a real measurement. Every decision below is still
-            // re-derived on every tick, which is what makes changing resolution
-            // mid-session work.
+            // Deliberately no latch anywhere in here. Every decision below is
+            // re-derived on every tick from whichever source can answer, which
+            // is what makes changing resolution mid-session work.
             if (g_letterbox_anchor != 0 &&
                 is_readable(g_letterbox_anchor + patterns::letterbox::kWeight, sizeof(float))) {
                 const float w = read_float(g_letterbox_anchor + patterns::letterbox::kWeight);
@@ -832,15 +827,28 @@ DWORD WINAPI worker(LPVOID) {
                     read_float(g_letterbox_anchor + patterns::letterbox::kBarFractionDisplay);
                 const double fraction = w > 0.0f ? static_cast<double>(sides) / w : 1.0;
                 const bool measurable = w > 0.5f && fraction >= 0.0 && fraction < 0.5;
-                if (measurable || !measured_from_game) {
+                {
                     double aspect = 0.0;
                     if (measurable) {
                         aspect = framing::kReferenceAspect / (1.0 - 2.0 * fraction);
-                        if (!measured_from_game) {
-                            measured_from_game = true;
-                            logger::info("display aspect now measured from the game itself");
-                        }
                     } else {
+                        // No reading falls back to the metrics, and never to the
+                        // last answer.
+                        //
+                        // Freezing looks safer and is not. While the bars are
+                        // suppressed there is never a reading, so a verdict of
+                        // "wide" would hold for the rest of the session -- and
+                        // switching from 21:9 to 16:9 mid-game would keep the
+                        // bars removed at 16:9, which is the one thing that must
+                        // not happen. The old else branch reported 16:9 from a
+                        // saturated field, which was wrong for the right reason
+                        // and happened to serve as the way back.
+                        //
+                        // The metrics do track a fullscreen resolution change,
+                        // which is exactly this case, and a genuine reading
+                        // overrides them again the moment one is available: at
+                        // 16:9 the field really is 0, so it measures itself
+                        // correctly and nothing here has to guess.
                         const int width = GetSystemMetrics(SM_CXSCREEN);
                         const int height = GetSystemMetrics(SM_CYSCREEN);
                         aspect = height > 0 ? static_cast<double>(width) / height
@@ -862,8 +870,8 @@ DWORD WINAPI worker(LPVOID) {
                         logger::info("");
                         logger::info("display aspect {:.4f} ({})", aspect,
                                      measurable ? "measured from the game's own bar height"
-                                                : "from the desktop metrics, until a cutscene "
-                                                  "gives a better answer");
+                                                : "from the desktop metrics -- no reading while "
+                                                  "the bars are suppressed");
                         if (!wide) {
                             logger::info("  16:9 or narrower -- leaving everything alone");
                         } else if (frame_it) {
