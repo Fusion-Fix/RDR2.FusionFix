@@ -221,3 +221,6 @@ data/plugins/RDR2.FusionFix.asi
 # MinHook, fetched by premake5.lua at generation time
 external/*/
 !external/.gitkeep
+
+# Internal working file: machine paths, environment notes, not for the org
+CLAUDE.md
