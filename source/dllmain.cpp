@@ -721,6 +721,11 @@ DWORD WINAPI worker(LPVOID) {
 
         bool side_bars_apply = false;
 
+        // Whether the aspect above came from the game's own bar height rather
+        // than from the desktop metrics. Not a latch on the decisions -- only on
+        // which source is allowed to answer.
+        bool measured_from_game = false;
+
         // Diagnostic, one shot per session. See the note further down; the
         // watchpoint stalls this thread for its duration, so it does not belong
         // in a build anyone plays.
@@ -781,15 +786,46 @@ DWORD WINAPI worker(LPVOID) {
             // both how wide the display is *and* that the answer is current.
             // Nothing here trusts Windows: in borderless the desktop metrics do
             // not follow the game's resolution anyway.
+            // Until the game has been asked, ask Windows.
+            //
+            // The measurement above only works while a letterbox is on screen,
+            // so before the first cutscene of a session there is no answer at
+            // all -- and "no answer" meant every decision stayed at its startup
+            // default. The default for the second bar drawer is "draw", which is
+            // why the pause menu had its bars back: opened before the first
+            // cutscene, nothing had ever decided otherwise.
+            //
+            // The desktop metrics are the weaker source, which is why they are
+            // not trusted for k. But this is a boolean -- wider than 16:9 or not
+            // -- and for that they are right in every ordinary case. If they are
+            // wrong, the first cutscene overrides them a moment later.
+            //
+            // Deliberately not a latch: measured_from_game only stops the seed
+            // from overriding a real measurement. Every decision below is still
+            // re-derived on every tick, which is what makes changing resolution
+            // mid-session work.
             if (g_letterbox_anchor != 0 &&
                 is_readable(g_letterbox_anchor + patterns::letterbox::kWeight, sizeof(float))) {
                 const float w = read_float(g_letterbox_anchor + patterns::letterbox::kWeight);
                 const float sides = read_float(g_letterbox_anchor + patterns::kDrawnBarDisplay);
-                if (w > 0.5f) {
-                    const double fraction = static_cast<double>(sides) / w;
-                    const double aspect = fraction < 0.5
-                                              ? framing::kReferenceAspect / (1.0 - 2.0 * fraction)
-                                              : framing::kReferenceAspect;
+                const bool measurable = w > 0.5f;
+                if (measurable || !measured_from_game) {
+                    double aspect = 0.0;
+                    if (measurable) {
+                        const double fraction = static_cast<double>(sides) / w;
+                        aspect = fraction < 0.5
+                                     ? framing::kReferenceAspect / (1.0 - 2.0 * fraction)
+                                     : framing::kReferenceAspect;
+                        if (!measured_from_game) {
+                            measured_from_game = true;
+                            logger::info("display aspect now measured from the game itself");
+                        }
+                    } else {
+                        const int width = GetSystemMetrics(SM_CXSCREEN);
+                        const int height = GetSystemMetrics(SM_CYSCREEN);
+                        aspect = height > 0 ? static_cast<double>(width) / height
+                                            : framing::kReferenceAspect;
+                    }
                     // One percent of slack, so rounding never flips the verdict.
                     const bool wide = aspect > framing::kReferenceAspect * 1.01;
                     // Wider than the film frame, and framing rather than
@@ -804,7 +840,10 @@ DWORD WINAPI worker(LPVOID) {
                         bars_apply = wide;
                         side_bars_apply = frame_it;
                         logger::info("");
-                        logger::info("display aspect measured as {:.4f}", aspect);
+                        logger::info("display aspect {:.4f} ({})", aspect,
+                                     measurable ? "measured from the game's own bar height"
+                                                : "from the desktop metrics, until a cutscene "
+                                                  "gives a better answer");
                         if (!wide) {
                             logger::info("  16:9 or narrower -- leaving everything alone");
                         } else if (frame_it) {
