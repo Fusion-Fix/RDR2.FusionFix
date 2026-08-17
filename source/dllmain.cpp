@@ -809,29 +809,33 @@ DWORD WINAPI worker(LPVOID) {
                 const float w = read_float(g_letterbox_anchor + patterns::letterbox::kWeight);
                 // The game's own copy, not the drawn one.
                 //
-                // kDrawnBarDisplay is the second copy of the struct -- the one
-                // the drawing reads, and the one we overwrite ourselves to take
-                // the bars away. Measuring the display from it means measuring a
-                // value we just set to zero, which reads back as k = 1, which
-                // reads as "this is a 16:9 display", which switches the
-                // suppression off, which puts the bars back. That is the loop
-                // behind the bars returning in the cinematic camera: the log
-                // flips between 2.3889 and 1.7778 and back.
+                // Reading this field only means something while we are not
+                // writing it ourselves.
                 //
-                // The first copy is the game's own per-frame computation and
-                // nothing here touches it. fov.cpp has always read this one,
-                // which is why its k stayed correct at 0.744186 through the very
-                // session where this one collapsed to 16:9.
+                // Once the bars are being taken away, this is where the zero
+                // guard lives: never write an exact 0, write 1.0, or the game
+                // recomputes the bar from the target aspect and puts it back. So
+                // during suppression the field reads 1.0, the fraction comes out
+                // at 1.0/weight -- 1.92 in the measured case -- and the old code
+                // fell into its else branch and reported 16:9.
+                //
+                // That was never a measurement of a 16:9 display. For a real one
+                // the fraction is (1 - k)/2, which is 0 at 16:9 and 0.128 at
+                // 21:9 and cannot reach 0.5 for any aspect at all. Anything at
+                // or above 0.5 is our own hand in the value, and the honest
+                // answer is "no reading this tick", not "16:9".
+                //
+                // My first attempt at this blamed the second struct copy and
+                // switched to the first. Both carry the guard, so it changed
+                // nothing -- the log flipped to 1.7778 again on the next run.
                 const float sides =
                     read_float(g_letterbox_anchor + patterns::letterbox::kBarFractionDisplay);
-                const bool measurable = w > 0.5f;
+                const double fraction = w > 0.0f ? static_cast<double>(sides) / w : 1.0;
+                const bool measurable = w > 0.5f && fraction >= 0.0 && fraction < 0.5;
                 if (measurable || !measured_from_game) {
                     double aspect = 0.0;
                     if (measurable) {
-                        const double fraction = static_cast<double>(sides) / w;
-                        aspect = fraction < 0.5
-                                     ? framing::kReferenceAspect / (1.0 - 2.0 * fraction)
-                                     : framing::kReferenceAspect;
+                        aspect = framing::kReferenceAspect / (1.0 - 2.0 * fraction);
                         if (!measured_from_game) {
                             measured_from_game = true;
                             logger::info("display aspect now measured from the game itself");
