@@ -70,7 +70,7 @@ deliberate -- that way the cutscene code is guaranteed to be decrypted and
 resident. If the file already exists it is not rewritten; delete it to force a
 fresh dump.
 
-**Where:** `%LOCALAPPDATA%\RedDeadRedemption2.FusionFix\RDR2.dump.exe`, about 115 MB.
+**Where:** `%LOCALAPPDATA%\RDR2.FusionFix\RDR2.dump.exe`, about 115 MB.
 It does not belong in the repository -- `dumps/` and `*.exe` are in `.gitignore`.
 
 **What the dump can do:** it is *realigned*. Every section header gets

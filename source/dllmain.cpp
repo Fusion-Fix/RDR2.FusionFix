@@ -1029,7 +1029,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         // First thing, before anything can fail: proof of load that survives an
         // unwritable game folder, a missing thread, or a crash further down.
-        OutputDebugStringA("[RedDeadRedemption2.FusionFix] DLL_PROCESS_ATTACH\n");
+        OutputDebugStringA("[RDR2.FusionFix] DLL_PROCESS_ATTACH\n");
 
         g_self = module;
         DisableThreadLibraryCalls(module);

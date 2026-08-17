@@ -1,4 +1,4 @@
-# RedDeadRedemption2.FusionFix
+# RDR2.FusionFix
 
 Fixes for Red Dead Redemption 2, applied at runtime. No game files are modified.
 
@@ -108,7 +108,7 @@ ExpandCutscenesSideways = 0
 
 `0` covers the extra width with black bars: you see the shot as it was framed.
 `1` shows what is there instead, which is more scene than anyone composed. Copy
-`RedDeadRedemption2.FusionFix.ini` next to the plugin to change it; without the
+`RDR2.FusionFix.ini` next to the plugin to change it; without the
 file you get `0`.
 </details>
 
@@ -129,7 +129,7 @@ shots differ a lot in field of view.
 - [Testing](docs/testing.md) — where other bar removers are reported to break,
   and what has been checked here
 
-The plugin writes a log to `%LOCALAPPDATA%\RedDeadRedemption2.FusionFix\`, which
+The plugin writes a log to `%LOCALAPPDATA%\RDR2.FusionFix\`, which
 is the first thing to look at if something behaves oddly.
 
 ## Building
@@ -138,7 +138,7 @@ MSVC, x64. MinHook is the only dependency and premake clones it for you.
 
 ```powershell
 premake5 vs2026 --with-version=0.6.2
-msbuild -m build\RedDeadRedemption2.FusionFix.slnx /property:Configuration=Release /property:Platform=x64
+msbuild -m build\RDR2.FusionFix.slnx /property:Configuration=Release /property:Platform=x64
 bin\Release\scanner_test.exe
 ```
 

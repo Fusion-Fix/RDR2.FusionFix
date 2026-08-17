@@ -215,8 +215,8 @@ node_modules/
 *.nvuser
 
 # Output artifact
-RedDeadRedemption2.FusionFix.zip
-data/plugins/RedDeadRedemption2.FusionFix.asi
+RDR2.FusionFix.zip
+data/plugins/RDR2.FusionFix.asi
 
 # MinHook, fetched by premake5.lua at generation time
 external/*/

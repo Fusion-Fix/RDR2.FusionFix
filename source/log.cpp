@@ -29,7 +29,7 @@ std::wstring environment_variable(const wchar_t* name) {
     return value;
 }
 
-// Always %LOCALAPPDATA%\RedDeadRedemption2.FusionFix\, never the game folder.
+// Always %LOCALAPPDATA%\RDR2.FusionFix\, never the game folder.
 //
 // It used to try beside the .asi first, which seemed friendlier. Two problems
 // came of that. The game folder is normally read-only, so it silently fell
@@ -46,7 +46,7 @@ std::vector<std::filesystem::path> candidate_paths(HMODULE) {
 
     if (const std::wstring local = environment_variable(L"LOCALAPPDATA"); !local.empty()) {
         std::filesystem::path dir(local);
-        dir /= L"RedDeadRedemption2.FusionFix";
+        dir /= L"RDR2.FusionFix";
 
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
@@ -57,7 +57,7 @@ std::vector<std::filesystem::path> candidate_paths(HMODULE) {
 
     // Last resort only: somewhere writable is better than nowhere.
     if (const std::wstring temp = environment_variable(L"TEMP"); !temp.empty()) {
-        candidates.push_back(std::filesystem::path(temp) / L"RedDeadRedemption2.FusionFix.log");
+        candidates.push_back(std::filesystem::path(temp) / L"RDR2.FusionFix.log");
     }
 
     return candidates;
@@ -72,7 +72,7 @@ bool open(HMODULE self) {
         g_file.open(candidate, std::ios::out | std::ios::trunc);
         if (g_file.is_open()) {
             g_path = candidate.wstring();
-            OutputDebugStringW(L"[RedDeadRedemption2.FusionFix] logging to ");
+            OutputDebugStringW(L"[RDR2.FusionFix] logging to ");
             OutputDebugStringW(g_path.c_str());
             OutputDebugStringW(L"\n");
             return true;
@@ -80,7 +80,7 @@ bool open(HMODULE self) {
         g_file.clear();
     }
 
-    OutputDebugStringW(L"[RedDeadRedemption2.FusionFix] no writable log location\n");
+    OutputDebugStringW(L"[RDR2.FusionFix] no writable log location\n");
     return false;
 }
 

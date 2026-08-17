@@ -6,7 +6,7 @@ so the base differs on every launch.
 ## Run 1 -- 2026-08-09, RDR2.exe 1.0.1491.50
 
 First run of the skeleton. Full log:
-`%LOCALAPPDATA%\RedDeadRedemption2.FusionFix\plugin.log`
+`%LOCALAPPDATA%\RDR2.FusionFix\plugin.log`
 
 | Item | Value |
 |---|---|

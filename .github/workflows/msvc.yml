@@ -76,7 +76,7 @@ jobs:
       if: steps.cache-plugin-sdk.outputs.cache-hit != 'true' && hashFiles('external/plugin-sdk/shared/plugin.h') != ''
       shell: pwsh
       run: |
-        $slnx = "build/RedDeadRedemption2.FusionFix.slnx"
+        $slnx = "build/RDR2.FusionFix.slnx"
         $content = Get-Content $slnx -Raw
         $sdkTargets = [regex]::Matches($content, '"(plugin_[a-zA-Z0-9_]+)"') |
                       ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
@@ -87,7 +87,7 @@ jobs:
 
     - name: Build
       run: |
-        msbuild -m build/RedDeadRedemption2.FusionFix.slnx /property:Configuration=Release /property:Platform=x64
+        msbuild -m build/RDR2.FusionFix.slnx /property:Configuration=Release /property:Platform=x64
 
     - name: Download Ultimate ASI Loader
       uses: robinraju/release-downloader@v1.13
@@ -114,20 +114,20 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         archive: false
-        name: RedDeadRedemption2.FusionFix
-        path: RedDeadRedemption2.FusionFix.zip
+        name: RDR2.FusionFix
+        path: RDR2.FusionFix.zip
 
     - name: Upload Release
       if: |
         github.event.inputs.release == 'true' &&
         github.ref_name == 'main' &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-        github.repository == 'Fusion-Fix/RedDeadRedemption2.FusionFix'
+        github.repository == 'Fusion-Fix/RDR2.FusionFix'
       uses: ncipollo/release-action@v1.21.0
       with:
         token: ${{ secrets.GITHUB_TOKEN }}
         allowUpdates: false
-        name: RedDeadRedemption2.FusionFix v${{ steps.versioning.outputs.version }}
-        body: "[README](https://github.com/Fusion-Fix/RedDeadRedemption2.FusionFix#readme)"
+        name: RDR2.FusionFix v${{ steps.versioning.outputs.version }}
+        body: "[README](https://github.com/Fusion-Fix/RDR2.FusionFix#readme)"
         tag: v${{ steps.versioning.outputs.version }}
-        artifacts: RedDeadRedemption2.FusionFix.zip
+        artifacts: RDR2.FusionFix.zip

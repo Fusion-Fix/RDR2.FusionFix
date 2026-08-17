@@ -4,7 +4,7 @@
 
 #include <filesystem>
 
-// Settings read from RedDeadRedemption2.FusionFix.ini.
+// Settings read from RDR2.FusionFix.ini.
 //
 // The scope differs per setting, and the file says so for each one.
 // ExpandCutscenesSideways is consulted only above framing::kUltrawideThreshold;

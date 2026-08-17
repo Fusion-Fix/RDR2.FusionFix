@@ -11,7 +11,7 @@
 namespace config {
 namespace {
 
-constexpr const wchar_t* kFileName = L"RedDeadRedemption2.FusionFix.ini";
+constexpr const wchar_t* kFileName = L"RDR2.FusionFix.ini";
 
 Settings g_settings;
 

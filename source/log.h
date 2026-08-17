@@ -9,7 +9,7 @@
 namespace logger {
 
 // Opens a log file, truncating it. Tries next to the .asi first and falls back
-// to %LOCALAPPDATA%\RedDeadRedemption2.FusionFix\ -- the game directory only grants
+// to %LOCALAPPDATA%\RDR2.FusionFix\ -- the game directory only grants
 // ReadAndExecute to normal users, which permits writing files that already
 // exist but not creating new ones.
 //

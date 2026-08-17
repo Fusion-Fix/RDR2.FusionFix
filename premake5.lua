@@ -4,7 +4,7 @@ newoption {
     description = "Current version",
 }
 
-workspace "RedDeadRedemption2.FusionFix"
+workspace "RDR2.FusionFix"
    configurations { "Release", "Debug" }
    architecture "x64"
    location "build"
@@ -12,7 +12,7 @@ workspace "RedDeadRedemption2.FusionFix"
    buildoptions { "/dxifcInlineFunctions- /Zc:__cplusplus /utf-8" }
    staticruntime "On"
    multiprocessorcompile ("On")
-   startproject "RedDeadRedemption2.FusionFix"
+   startproject "RDR2.FusionFix"
 
    local major = os.date("%d")
    local minor = os.date("%m")
@@ -79,18 +79,18 @@ workspace "RedDeadRedemption2.FusionFix"
       targetdir ("bin")
    end
 
-project "RedDeadRedemption2.FusionFix"
+project "RDR2.FusionFix"
    kind "SharedLib"
    language "C++"
    targetdir "bin/%{cfg.buildcfg}"
    targetextension ".asi"
    characterset ("Unicode")
 
-   defines { "rsc_CompanyName=\"RedDeadRedemption2.FusionFix\"" }
+   defines { "rsc_CompanyName=\"RDR2.FusionFix\"" }
    defines { "rsc_LegalCopyright=\"GPL-3.0\""}
    defines { "rsc_InternalName=\"%{prj.name}\"", "rsc_ProductName=\"%{prj.name}\"", "rsc_OriginalFilename=\"%{cfg.buildtarget.name}\"" }
-   defines { "rsc_FileDescription=\"RedDeadRedemption2.FusionFix\"" }
-   defines { "rsc_UpdateUrl=\"https://github.com/Fusion-Fix/RedDeadRedemption2.FusionFix\"" }
+   defines { "rsc_FileDescription=\"RDR2.FusionFix\"" }
+   defines { "rsc_UpdateUrl=\"https://github.com/Fusion-Fix/RDR2.FusionFix\"" }
    defines { "rsc_FileVersion_MAJOR=" .. major }
    defines { "rsc_FileVersion_MINOR=" .. minor }
    defines { "rsc_FileVersion_BUILD=" .. build }
