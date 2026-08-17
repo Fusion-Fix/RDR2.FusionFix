@@ -781,6 +781,39 @@ bool source_echoes_us(std::uintptr_t src, float value) {
     return false;
 }
 
+// Let the echo reference follow the value it is matching.
+//
+// Measured, 18:35:52.946: through a fade-out the game walks the camera's field
+// of view up from our corrected value, about 0.0026 deg per frame. Our
+// reference does not move, because a skipped frame writes nothing -- so the gap
+// grows every frame until it crosses the window, which is ours * 1e-3, or 0.039
+// deg at 39.32. Sixteen frames into the ramp the value reached 39.3593 against
+// a frozen 39.3190, the test failed, and a value that was already ours got
+// corrected a second time. On screen: 39.36 -> 35.14, a 4.21 deg snap, then a
+// half-second crawl back.
+//
+// Following it costs nothing in discrimination. The per-frame step is 0.0026
+// against a window of 0.039, so a real camera change -- a degree at the very
+// least, usually ten -- still fails on the frame it happens.
+//
+// This is deliberately not kRefreshRingEntry, which was measured and broke the
+// fade *in*. That one drifted the ring, which is the history of our outputs and
+// has to stay fixed. This is the value in flight for a single source, which is
+// all it was ever meant to be.
+constexpr bool kEchoFollowsDrift = true;
+
+void reanchor_echo(std::uintptr_t src, float value) {
+    if (!kEchoFollowsDrift || src == 0) {
+        return;
+    }
+    for (std::size_t i = 0; i < kSourceSlots; ++i) {
+        if (g_src_addr[i] == src) {
+            g_src_out[i].store(value, std::memory_order_relaxed);
+            return;
+        }
+    }
+}
+
 void remember_source_output(std::uintptr_t src, float value) {
     if (src == 0) {
         return;
@@ -2013,6 +2046,7 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
     if (source_echoes_us(src, original)) {
         g_echo_skips.fetch_add(1, std::memory_order_relaxed);
 
+        reanchor_echo(src, original);
         g_current_ours.store(original, std::memory_order_relaxed);
         mark_carries_ours(dst);  // it is ours, so the chain below it is too
         finish(original, "skip-echo");
