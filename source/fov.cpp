@@ -130,14 +130,21 @@ std::atomic<bool> g_weight_rising{false};
 // on one of their lines -- but together they write several thousand lines per
 // cutscene, which is a diagnostic instrument and not something to ship. Same
 // treatment as the watchpoint: left whole, switched off, one constant away.
-// Off for the eviction hunt.
+// On, for the second path into the double correction.
 //
-// FLIP answers "which decision, and why" and it is what solved the fade-out
-// drift. It also writes thirty-five thousand lines in five minutes, and the
-// question now is a different one: does a slot eviction sit next to a frame
-// that went uncorrected? That needs hours of play and a readable log, not a
-// dense one. Everything below stays on and its budgets go up instead.
-constexpr bool kTraceDecisions = false;
+// The eviction hunt is over and the answer was no: in an hour of play, of
+// 20000 uncorrected frames, not one sat within a hundred calls of an eviction,
+// and 96 of 104 evicted addresses were not on the stack at all.
+//
+// What that hour did catch is the fade-out snap again, at 10:37:55.705 -- our
+// 39.3194 corrected a second time down to 35.2428 at weight 0.43, then crawling
+// back. Same signature as the drift, but the drift is not the cause here: the
+// value had moved 0.0004 deg against a window of 0.039. So a second route
+// reaches the same double correction, and only FLIP says which rule took it.
+//
+// Output stays bounded by the per-ramp budgets, so this is a few cutscenes of
+// play, not an evening.
+constexpr bool kTraceDecisions = true;
 
 // Correct inside the focal-length clamp as well as in ApplyCameraState. See the
 // long note in clamp_detour. The failure mode is a picture that is too narrow.
@@ -2644,7 +2651,8 @@ bool install(const std::vector<mem::NamedRegion>& sections, const mem::Region& m
     // read days later.
     if (kTraceDecisions) {
         logger::info("*** TRACE BUILD: FLIP and RINGHIT decision traces are ON. ***");
-        logger::info("*** Thousands of lines per cutscene. Not for normal play. ***");
+        logger::info("*** Budgets raised too. Thousands of lines per cutscene.    ***");
+        logger::info("*** Looking for: a fade-out snap, our value corrected twice. ***");
     } else if (kMaxEvictionLines > 60 || kMaxMissLines > 600 || kMaxNocorrLines > 300) {
         logger::info("*** EVICTION HUNT BUILD: MISS, NOCORR and EVICT budgets raised. ***");
         logger::info("*** Logging only, behaviour unchanged. Play a long session.    ***");
