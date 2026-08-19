@@ -500,16 +500,13 @@ DWORD WINAPI worker(LPVOID) {
         logger::info("MinHook initialised");
     }
 
-    // Before the signature scan, because the logos are already playing.
+    // Early, and this is the whole reason it works.
     //
-    // The scan retries on a two-second timer against Arxan and the intro is
-    // long over by the time it succeeds. bink2w64.dll is an ordinary import of
-    // RDR2.exe and is loaded before any ASI, so this normally lands first try.
-    if (intro::init(config::current().skip_intro)) {
-        intro::set_skip(config::current().skip_intro);
-    } else {
-        logger::info("intro: bink2w64.dll not hooked yet -- retrying in the worker loop");
-    }
+    // bink2w64.dll is not in RDR2.exe's import table: the game loads it later
+    // and resolves its functions itself. Hooking Bink after that was the
+    // version that crashed, because by then the game was inside it. What goes
+    // in here is a hook on GetProcAddress, while the process is still quiet.
+    intro::init(config::current().skip_intro);
 
     const mem::Region module = mem::main_module();
     if (!module) {
@@ -909,14 +906,6 @@ DWORD WINAPI worker(LPVOID) {
                     }
                 }
             }
-
-            // If bink2w64.dll was not there at startup, keep asking. Costs one
-            // GetModuleHandleW per tick once it has succeeded, and nothing
-            // after that.
-            if (!intro::ready() && intro::init(config::current().skip_intro)) {
-                intro::set_skip(config::current().skip_intro);
-            }
-
             // Cheap, and it settles the question about the intro's side bars.
             bars::verify();
             bars::poll_second_letterbox();

@@ -11,10 +11,13 @@
 // touches a game file.
 namespace intro {
 
-// Hooks the Bink entry points. Safe to call before bink2w64.dll is loaded: it
-// says so and does nothing, and the worker loop can call it again.
+// Installs the one hook this needs, on GetProcAddress, and only when enabled.
 //
-// Returns true once the hooks are in place.
+// bink2w64.dll is loaded late rather than imported, so there is nothing of
+// Bink's to hook while the plugin loads -- and nothing of Bink's is ever
+// patched. The game asks for an address and gets ours instead.
+//
+// Call once, early.
 bool init(bool enabled);
 
 // Whether the hooks are installed.
