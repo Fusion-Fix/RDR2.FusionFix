@@ -72,7 +72,7 @@ int g_faults = 0;
 std::uint32_t g_activity = 0;
 int g_dumps = 0;
 constexpr int kMaxDumps = 6;
-constexpr int kMaxFaults = 480;  // 250 ms apart, so two minutes
+constexpr int kMaxFaults = 1200;  // 100 ms apart, so two minutes
 
 // Every read of the game's memory goes through here.
 //
@@ -510,7 +510,17 @@ void tick() {
     if (now < g_next) {
         return;
     }
-    g_next = now + 250;
+    // Fast once it answers, slow while it cannot.
+    //
+    // The stinger never showed up, and the timings say why: the predicate
+    // becomes callable 3.2 s in, the legal screen arrives 1.2 s after that, and
+    // a 250 ms tick takes about five samples in between. The stinger is in
+    // there, or just before it, and five samples is not enough to see a state
+    // that lasts a moment.
+    //
+    // While the code is still encrypted there is nothing to gain from asking
+    // often, so the retry stays lazy and only the working phase goes fast.
+    g_next = now + (g_faults > 0 ? 100 : 30);
 
     // The predicate first, on its own, because it is the cheapest possible test
     // of whether these offsets mean anything at all in this build of the game.
@@ -561,10 +571,9 @@ void tick() {
         return;
     }
     g_activity = activity;
-    logger::info("bootflow: activity is now {:#010X}{}", activity,
-                 activity == kStinger       ? "  (stinger)"
-                 : activity == kLegalScreen ? "  (legal_screen)"
-                                            : "");
+    const char* name = name_of(activity);
+    logger::info("bootflow: activity is now {:#010X}{}{}", activity,
+                 name != nullptr ? "  " : "", name != nullptr ? name : "");
     if (g_dumps < kMaxDumps) {
         ++g_dumps;
         dump_flow();

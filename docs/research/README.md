@@ -196,3 +196,42 @@ That is a session of its own, and an honest estimate is hours rather than
 minutes. Everything needed to start one is above: the class, its constructor,
 its layout, the live addresses, and the fact that a node keeps its link target
 as text at `+0x58`.
+
+## The link paths, in the game's own spelling
+
+The enumeration worked and the method is the one to keep: search for `^.`,
+which every target in the flow file starts with, and let the game supply the
+spelling instead of guessing it. Eighteen paths were resident, clustered in
+about 16 KB:
+
+```
+^.^.profile_flow_activity_sentinel.wait_for_profile
+^.^.^.^.^.^.^.^.^.input_context_switch.rtp_patch_check
+^.^.^.^.^.to_bink_trailer_event_dispatcher.watch_bink_trailer
+^.^.^.^.^.^.^.^.^.input_context_switch.boot_flow_sign_out
+^.settings_menu_data_sentinel.host_settings_menu
+^.SV_Options.SP_OptionsList.Navigable.FocusY          (and more of the same)
+```
+
+So the boot flow's paths are there, including ones the .ymt never showed us.
+What is not there is the stinger's `to_legal`.
+
+The timings say why, and they are the real obstacle:
+
+```
++3.2 s   the predicate becomes callable at all   (Arxan finishes decrypting)
++3.6 s   activity = boot_flow, meaning the state stack is empty
++4.4 s   activity = legal_screen
+```
+
+The stinger runs in the first seconds, which is exactly the window where the
+game's own flow functions cannot be called because their bodies are still
+encrypted. By the time anything can be asked, the stinger is over. This is a
+sampling problem rather than a structural one -- five samples at 250 ms across
+the only 1.2 seconds available -- so the poll now runs at 30 ms once the code
+answers, and stays lazy while it does not.
+
+If that still misses it, the conclusion is not "try harder": it would mean the
+stinger is entirely inside the encrypted window, and reaching it needs
+something that does not depend on calling the game -- reading the paths out of
+the heap directly, anchored on one of the strings above rather than on a node.
