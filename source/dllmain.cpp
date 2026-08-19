@@ -906,12 +906,12 @@ DWORD WINAPI worker(LPVOID) {
             // and one early look could be too early.
             {
                 static int flow_passes = 0;
-                static ULONGLONG next_flow = GetTickCount64() + 5000;
-                if (flow_passes < 3 && GetTickCount64() >= next_flow) {
+                static ULONGLONG next_flow = GetTickCount64() + 2000;
+                if (flow_passes < 8 && GetTickCount64() >= next_flow) {
                     ++flow_passes;
-                    logger::info("--- boot flow search, pass {} of 3 ---", flow_passes);
+                    logger::info("--- boot flow search, pass {} of 8 ---", flow_passes);
                     flow::search();
-                    next_flow = GetTickCount64() + 15000;
+                    next_flow = GetTickCount64() + 4000;
                 }
             }
 

@@ -196,7 +196,7 @@ void search() {
     // tell whether that was a fault, a slow loop or the game being closed. A
     // diagnostic that cannot say where it got to is not a diagnostic, so this
     // one reports as it goes and gives up on the clock rather than never.
-    constexpr ULONGLONG kBudgetMs = 40000;
+    constexpr ULONGLONG kBudgetMs = 12000;
     const ULONGLONG started = GetTickCount64();
     std::size_t done = 0;
     std::size_t scanned = 0;
@@ -218,11 +218,19 @@ void search() {
                              static_cast<double>(scanned) / (1024.0 * 1024.0),
                              GetTickCount64() - started);
             }
-            scanned += a.size;
+            // A cap per region, so one allocation cannot spend the whole budget.
+            //
+            // The last run put 26 of its 40 seconds into the first 400 regions
+            // and crossed the remaining 1300 in 30 ms. Depth in one place is
+            // worth less than breadth here: the flow is somewhere in the heap,
+            // and we do not know which allocation.
+            constexpr std::size_t kPerRegion = 48u * 1024 * 1024;
+            const std::size_t look = a.size < kPerRegion ? a.size : kPerRegion;
+            scanned += look;
             const auto* data = reinterpret_cast<const char*>(a.base);
             std::size_t from = 0;
             while (true) {
-                const std::size_t at = find(data, a.size, needle.data(), needle.size(), from);
+                const std::size_t at = find(data, look, needle.data(), needle.size(), from);
                 if (at == kFaulted) {
                     ++faulted;
                     break;
