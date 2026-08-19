@@ -302,6 +302,7 @@ void dump_flow() {
             constexpr std::ptrdiff_t kWindow = 64 * 1024;
             const std::uintptr_t from = known > kWindow ? known - kWindow : 0;
             int hits = 0;
+            std::uintptr_t anchor_found = 0;
             for (std::uintptr_t at = from; at < known + kWindow; ++at) {
                 for (const char* target : kTargets) {
                     const std::size_t len = std::strlen(target);
@@ -312,6 +313,7 @@ void dump_flow() {
                     if (std::memcmp(buffer, target, len) != 0) {
                         continue;
                     }
+                    anchor_found = at;
                     logger::info("bootflow:    \"{}\" at 0x{:012X}, {:+} from the node", target, at,
                                  static_cast<std::ptrdiff_t>(at) - static_cast<std::ptrdiff_t>(known));
                     hex_dump("around", at > 32 ? at - 32 : at, 0x60);
@@ -324,6 +326,38 @@ void dump_flow() {
                 }
             }
             logger::info("bootflow:    {} target string(s) in the window", hits);
+
+            // Anchor on the string, not on the node.
+            //
+            // The one target that turned up sat at the same address in both
+            // dumps while the nodes moved around it, which says the parsed flow
+            // data is its own stable allocation. So the rest of the link paths
+            // are its neighbours, and the way to see them is to read around
+            // that address as text rather than to hunt for them one by one.
+            if (anchor_found != 0) {
+                logger::info("bootflow: 8b. the flow's strings, around 0x{:012X}", anchor_found);
+                const std::uintptr_t from_text =
+                    anchor_found > 0x800 ? anchor_found - 0x800 : anchor_found;
+                for (std::size_t off = 0; off < 0x1000; off += 64) {
+                    char row[65]{};
+                    unsigned char raw[64]{};
+                    if (!read(from_text + off, raw, sizeof(raw))) {
+                        continue;
+                    }
+                    bool interesting = false;
+                    for (std::size_t i = 0; i < sizeof(raw); ++i) {
+                        const char c = static_cast<char>(raw[i]);
+                        const bool printable = c >= 32 && c < 127;
+                        row[i] = printable ? c : '.';
+                        if (printable && c != ' ') {
+                            interesting = true;
+                        }
+                    }
+                    if (interesting) {
+                        logger::info("  text 0x{:012X}  {}", from_text + off, row);
+                    }
+                }
+            }
         }
     }
 
