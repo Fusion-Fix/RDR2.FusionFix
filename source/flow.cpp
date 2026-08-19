@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
 #include <string_view>
 #include <vector>
@@ -16,8 +17,8 @@ constexpr std::size_t kNotFound = static_cast<std::size_t>(-1);
 constexpr std::size_t kFaulted = static_cast<std::size_t>(-2);
 
 // The scene names, exactly as the flow file spells them.
-constexpr std::string_view kStinger = "boot_flow/legal_splash/stinger";
-constexpr std::string_view kLegal = "boot_flow/legal_splash/legal_splash";
+constexpr std::string_view kStinger = "legal_splash/stinger";
+constexpr std::string_view kLegal = "legal_splash/legal_splash";
 
 // memchr, not a byte loop.
 //
@@ -108,11 +109,26 @@ std::vector<Area> readable_areas() {
         const bool ours = reinterpret_cast<std::uintptr_t>(mbi.AllocationBase) == self_base ||
                           (base + mbi.RegionSize > stack_low && base < stack_high);
 
-        if (readable && !ours && mbi.RegionSize >= 16) {
+        // Writable private data only.
+        //
+        // The flow is parsed into the heap, so image sections, mapped files and
+        // read-only pages cannot hold it. This drops most of the 3.3 GB that the
+        // last run spent its whole budget on without reaching anything.
+        const bool heap = mbi.Type == MEM_PRIVATE &&
+                          (mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) != 0;
+
+        if (readable && heap && !ours && mbi.RegionSize >= 4096) {
             areas.push_back({base, mbi.RegionSize, mbi.Protect});
         }
         address = base + mbi.RegionSize;
     }
+    // Biggest first.
+    //
+    // In address order the 708 MB region that held the names in the first run
+    // comes late, and the budget was gone long before. The parsed flow lives in
+    // a large allocation, so size is the better order to look in.
+    std::sort(areas.begin(), areas.end(),
+              [](const Area& a, const Area& b) { return a.size > b.size; });
     return areas;
 }
 
@@ -134,7 +150,7 @@ void search() {
     // tell whether that was a fault, a slow loop or the game being closed. A
     // diagnostic that cannot say where it got to is not a diagnostic, so this
     // one reports as it goes and gives up on the clock rather than never.
-    constexpr ULONGLONG kBudgetMs = 20000;
+    constexpr ULONGLONG kBudgetMs = 40000;
     const ULONGLONG started = GetTickCount64();
     std::size_t done = 0;
     std::size_t scanned = 0;
