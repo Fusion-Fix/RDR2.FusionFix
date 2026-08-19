@@ -23,6 +23,38 @@ constexpr std::uint32_t kBootFlow = 0xBAAB6434;     // joaat("boot_flow")
 constexpr std::uint32_t kLegalScreen = 0x43CB056E;  // joaat("legal_screen")
 constexpr std::uint32_t kStinger = 0x5C23AF9B;      // joaat("stinger")
 
+// Names from boot_launcher_flow.ymt, so a node found by scanning can be told
+// apart from noise that happens to look like a hash.
+struct Named {
+    std::uint32_t hash;
+    const char* name;
+};
+constexpr Named kNames[] = {
+    {0xBAAB6434, "boot_flow"},
+    {0x43CB056E, "legal_screen"},
+    {0x5C23AF9B, "stinger"},
+    {0xF4884F74, "account_picker"},
+    {0x6FC6317F, "wait_for_profile"},
+    {0x10854DEE, "boot_screen_host"},
+    {0xDBE51ED3, "legal_screen_activity_sentinel"},
+    {0xBB06508F, "account_picker_activity_sentinel"},
+    {0x57B1C5DA, "profile_flow_activity_sentinel"},
+    {0x5D25AB30, "input_context_switch"},
+    {0x0AD02861, "legal_splash"},
+    {0xC1048F76, "account_picker_wrapper"},
+    {0x1AA8B711, "language_screen"},
+    {0xBAC69AE4, "language_screen_wrapper"},
+};
+
+const char* name_of(std::uint32_t hash) {
+    for (const auto& n : kNames) {
+        if (n.hash == hash) {
+            return n.name;
+        }
+    }
+    return nullptr;
+}
+
 using GetContextFn = std::uintptr_t (*)();
 using ToManagerFn = std::uintptr_t (*)(std::uintptr_t);
 using ExistsFn = char (*)(std::uintptr_t, const std::uint32_t*);
@@ -187,6 +219,43 @@ void dump_flow() {
                      : id == kLegalScreen ? "  <- legal_screen"
                                           : "");
         hex_dump("node", node, 0xC0);
+    }
+
+    // The graph, not the path.
+    //
+    // The nodes are 0x80 apart and contiguous -- 0x...358 and 0x...3D8 in one
+    // run, 0x...398 and 0x...418 in another. And the whole graph is built when
+    // the flow is loaded, so every state exists from the start; only the active
+    // ones are on the stack. The stinger was never hard to catch, it was simply
+    // never where the walk was looking.
+    //
+    // So: from a node we do have, step the grid and read the id at +0x08. A few
+    // hundred slots is tens of kilobytes, which is a different universe from
+    // the scans that failed.
+    logger::info("bootflow: 8. the graph around the known nodes");
+    std::uintptr_t anchor = 0;
+    read(nodes - 8 + 8, &anchor, sizeof(anchor));
+    if (anchor != 0) {
+        constexpr int kSlots = 512;  // +/- 256 nodes, 64 KB of grid
+        int found = 0;
+        for (int slot = -kSlots / 2; slot < kSlots / 2; ++slot) {
+            const std::uintptr_t candidate = anchor + static_cast<std::ptrdiff_t>(slot) * 0x80;
+            std::uint32_t id = 0;
+            if (!read(candidate + 8, &id, sizeof(id))) {
+                continue;
+            }
+            const char* name = name_of(id);
+            if (name == nullptr) {
+                continue;
+            }
+            logger::info("bootflow:  0x{:012X}  {:+5} slots  id {:#010X}  {}{}", candidate, slot,
+                         id, name, id == kStinger ? "   <<< the one the mod redirects" : "");
+            if (id == kStinger) {
+                hex_dump("stinger", candidate, 0xC0);
+            }
+            ++found;
+        }
+        logger::info("bootflow:    {} named node(s) on the grid", found);
     }
 
     logger::info("bootflow: --- done ---");
