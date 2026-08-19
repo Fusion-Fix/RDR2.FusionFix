@@ -13,6 +13,7 @@
 #include "bars.h"
 #include "config.h"
 #include "dump.h"
+#include "flow.h"
 #include "fov.h"
 #include "framing.h"
 #include "hunt.h"
@@ -897,6 +898,23 @@ DWORD WINAPI worker(LPVOID) {
                     }
                 }
             }
+            // The boot flow, looked for three times and then never again.
+            //
+            // Diagnostic: it hooks nothing and writes nothing. Three passes
+            // because the flow is built during the boot and may well be gone
+            // by the time the main menu stands, so one late look could miss it
+            // and one early look could be too early.
+            {
+                static int flow_passes = 0;
+                static ULONGLONG next_flow = GetTickCount64() + 5000;
+                if (flow_passes < 3 && GetTickCount64() >= next_flow) {
+                    ++flow_passes;
+                    logger::info("--- boot flow search, pass {} of 3 ---", flow_passes);
+                    flow::search();
+                    next_flow = GetTickCount64() + 15000;
+                }
+            }
+
             // Cheap, and it settles the question about the intro's side bars.
             bars::verify();
             bars::poll_second_letterbox();
