@@ -162,3 +162,37 @@ is FUN_7FF677D7A6D8 and which allocates 0x18 bytes.
 
 That is a Ghidra session, not a series of game restarts, which is the argument
 for doing it that way round next time.
+
+## The flow object, and where the quick wins end
+
+Following the vtable from the dump gave the class rather than the graph.
+
+The object the walk calls "the stack" is a sub-object of the flow at `+0x10` --
+which is why the two addresses in the dump were 0x10 apart. Its constructor is
+`FUN_7FF675528F30`: it chains a base constructor (`FUN_7FF677D7C240`, size
+0x48), installs the vtable at `+0x33A3818`, clears `+0x108` to `+0x128`, and
+writes `0x17F031CD` at `+0x148`. The class runs to about 0x160 bytes.
+
+Its own state lives just past the middle:
+
+```
++0xA8   int, must be 0 for the flow to count as settled
++0xAC   bit flags, bits 0 and 1 tested together
++0xB0   int phase; 2 means running, and "does this flow exist" is really
+        "is its phase greater than 1"
+```
+
+What this rules out: the manager's API is read-only. All three of its methods --
+exists, current activity, and the two predicates beside them -- do the same map
+lookup and then read. Nothing there changes a flow, so a transition cannot be
+requested from outside; it lives in the flow object's own machinery.
+
+Which is where the cheap route ends. Finding the call that follows a link means
+working through the vtable at `+0x33A3818` method by method, and the link paths
+cannot help narrow it down because they are heap data from the .ymt rather than
+strings in the exe.
+
+That is a session of its own, and an honest estimate is hours rather than
+minutes. Everything needed to start one is above: the class, its constructor,
+its layout, the live addresses, and the fact that a node keeps its link target
+as text at `+0x58`.
