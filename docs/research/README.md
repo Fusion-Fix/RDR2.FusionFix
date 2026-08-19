@@ -235,3 +235,37 @@ If that still misses it, the conclusion is not "try harder": it would mean the
 stinger is entirely inside the encrypted window, and reaching it needs
 something that does not depend on calling the game -- reading the paths out of
 the heap directly, anchored on one of the strings above rather than on a node.
+
+### And it is not a sampling problem after all
+
+Polling at 30 ms changed nothing:
+
+```
++5.8 s   the predicate becomes callable   (later than the run before)
++6.0 s   the state stack is empty
++6.8 s   legal_screen
+```
+
+The stinger is never observed, at any rate, because there is no rate that
+helps: it runs while every function that could answer is still encrypted. The
+window in which we may ask begins after the window we want to see.
+
+That closes the runtime route as it was being attempted. What remains is not a
+better poll but a different footing, and there are only three honest options:
+
+1. **Ship the two data files.** The mod's own approach. Two kilobytes, works
+   today, and both files are new rather than replacements. Costs the line in the
+   README that says no game files are modified, and carries whatever risk loose
+   files carry for Red Dead Online -- the file-replacing mods disable Online by
+   their own description.
+2. **Reach the heap without calling the game.** Reading memory needs no
+   decrypted code, so the strings are readable during the stinger even though
+   the functions are not. The obstacle is finding them: a full scan runs at
+   50-80 MB/s against gigabytes. It would need the region narrowed first, which
+   is possible -- the paths cluster in about 16 KB and sit among other UI
+   strings -- but it is a hunt, and hunts have cost this feature a lot already.
+3. **Leave it.** Everything above is written down; the ultrawide work is
+   unaffected and shipping.
+
+The measurement that would decide between 1 and 2 has not been made, and making
+it means more startups.
