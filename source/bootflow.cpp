@@ -275,6 +275,58 @@ void dump_flow() {
         hex_dump("node", node, 0xC0);
     }
 
+    // The link targets, as text, near the nodes.
+    //
+    // The node is not what I said it was. Its constructor and destructor
+    // (FUN_7FF677D7C114 and FUN_7FF677D81E7C) build an object of 0x18 bytes:
+    // vtable, the id at +0x08, one pointer at +0x10. Everything past that is
+    // the next allocation, so the link string I reported "at node +0x58" is not
+    // in the node at all -- it is simply nearby.
+    //
+    // It is still there, and it is still the thing worth having. The mod's edit
+    // is one target path: the stinger's to_legal goes from "^.legal_screen" to
+    // "^.stinger". So look for that text in a window around a node we know.
+    // Sixty-four kilobytes, not gigabytes, because the parsed flow data and the
+    // nodes come out of the same allocations.
+    logger::info("bootflow: 8. the link targets as text, around the nodes");
+    {
+        std::uintptr_t known = 0;
+        read(nodes - 8 + 8, &known, sizeof(known));
+        static const char* const kTargets[] = {
+            "^.legal_screen",
+            "^.stinger",
+            "legal_splash/stinger",
+            "profile_flow_activity_sentinel.wait_for_profile",
+        };
+        if (known != 0) {
+            constexpr std::ptrdiff_t kWindow = 64 * 1024;
+            const std::uintptr_t from = known > kWindow ? known - kWindow : 0;
+            int hits = 0;
+            for (std::uintptr_t at = from; at < known + kWindow; ++at) {
+                for (const char* target : kTargets) {
+                    const std::size_t len = std::strlen(target);
+                    char buffer[64]{};
+                    if (len >= sizeof(buffer) || !read(at, buffer, len)) {
+                        continue;
+                    }
+                    if (std::memcmp(buffer, target, len) != 0) {
+                        continue;
+                    }
+                    logger::info("bootflow:    \"{}\" at 0x{:012X}, {:+} from the node", target, at,
+                                 static_cast<std::ptrdiff_t>(at) - static_cast<std::ptrdiff_t>(known));
+                    hex_dump("around", at > 32 ? at - 32 : at, 0x60);
+                    if (++hits >= 12) {
+                        break;
+                    }
+                }
+                if (hits >= 12) {
+                    break;
+                }
+            }
+            logger::info("bootflow:    {} target string(s) in the window", hits);
+        }
+    }
+
     // What the two nodes have in common.
     //
     // The grid theory was wrong: 512 slots of 0x80 turned up exactly one named
