@@ -221,6 +221,60 @@ void dump_flow() {
         hex_dump("node", node, 0xC0);
     }
 
+    // What the two nodes have in common.
+    //
+    // The grid theory was wrong: 512 slots of 0x80 turned up exactly one named
+    // node, so the two adjacent ones were a coincidence and not a layout. What
+    // is not a coincidence is that both nodes carry the same pointer at +0x28
+    // while +0x18 differs -- and +0x18 points into module data, so that is the
+    // state's type rather than its place in the graph.
+    //
+    // A heap pointer shared by siblings is a container or a parent. Either way
+    // it is the way to the rest of the graph, so it gets dumped, and then read
+    // as an array of pointers: anything carrying the node vtable is a node, and
+    // its id says which.
+    logger::info("bootflow: 8. what the nodes share at +0x28");
+    std::uintptr_t first_node = 0;
+    read(nodes - 8 + 8, &first_node, sizeof(first_node));
+    std::uintptr_t node_vtable = 0;
+    std::uintptr_t shared = 0;
+    if (first_node != 0 && read(first_node, &node_vtable, sizeof(node_vtable)) &&
+        read(first_node + 0x28, &shared, sizeof(shared)) && shared != 0) {
+        logger::info("bootflow:    shared = 0x{:012X}, node vtable = 0x{:012X}", shared,
+                     node_vtable);
+        hex_dump("shared", shared, 0x100);
+
+        logger::info("bootflow:    reading it as pointers:");
+        int named = 0;
+        for (int i = 0; i < 64; ++i) {
+            std::uintptr_t candidate = 0;
+            if (!read(shared + static_cast<std::size_t>(i) * 8, &candidate, sizeof(candidate)) ||
+                candidate < 0x10000) {
+                continue;
+            }
+            std::uintptr_t vt = 0;
+            std::uint32_t id = 0;
+            if (!read(candidate, &vt, sizeof(vt)) || vt != node_vtable ||
+                !read(candidate + 8, &id, sizeof(id))) {
+                continue;
+            }
+            const char* name = name_of(id);
+            logger::info("bootflow:      [{:2}] 0x{:012X}  id {:#010X}  {}{}", i, candidate, id,
+                         name != nullptr ? name : "<unnamed>",
+                         id == kStinger ? "   <<< the one the mod redirects" : "");
+            if (id == kStinger) {
+                hex_dump("stinger", candidate, 0xC0);
+            }
+            ++named;
+        }
+        logger::info("bootflow:    {} node(s) behind the shared pointer", named);
+    }
+
+    // The flow object in full. Its constructor clears five pointers at +0x108
+    // and writes a marker at +0x148, and none of that has been looked at.
+    logger::info("bootflow: 9. the flow object in full");
+    hex_dump("flow", flow, 0x160);
+
     // The graph, not the path.
     //
     // The nodes are 0x80 apart and contiguous -- 0x...358 and 0x...3D8 in one
