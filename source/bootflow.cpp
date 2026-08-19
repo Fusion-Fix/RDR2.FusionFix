@@ -1,0 +1,212 @@
+#include "bootflow.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstring>
+
+#include "log.h"
+
+namespace bootflow {
+namespace {
+
+// From Ghidra, against image base 0x7FF6750A0000. See docs/research/README.md.
+constexpr std::uintptr_t kManagerGlobal = 0x3EC3FD0;
+constexpr std::uintptr_t kGetContext = 0x0352108;       // returns the UI context
+constexpr std::uintptr_t kToManager = 0x2CEDFF0;        // context -> flow manager
+constexpr std::uintptr_t kFlowExists = 0x2CF8284;       // (mgr, &hash) -> bool
+constexpr std::uintptr_t kCurrentActivity = 0x2CEEE58;  // (mgr, &out, &hash)
+constexpr std::uintptr_t kMapFind = 0x0450210;          // (map, &hash) -> entry
+constexpr std::uintptr_t kOnLegalScreen = 0x22CAA60;    // () -> bool
+
+constexpr std::uint32_t kBootFlow = 0xBAAB6434;     // joaat("boot_flow")
+constexpr std::uint32_t kLegalScreen = 0x43CB056E;  // joaat("legal_screen")
+constexpr std::uint32_t kStinger = 0x5C23AF9B;      // joaat("stinger")
+
+using GetContextFn = std::uintptr_t (*)();
+using ToManagerFn = std::uintptr_t (*)(std::uintptr_t);
+using ExistsFn = char (*)(std::uintptr_t, const std::uint32_t*);
+using CurrentFn = std::uint32_t* (*)(std::uintptr_t, std::uint32_t*, const std::uint32_t*);
+using MapFindFn = std::uintptr_t* (*)(std::uintptr_t, const std::uint32_t*);
+using PredicateFn = char (*)();
+using StackOfFn = std::uintptr_t (*)(std::uintptr_t);
+
+std::uintptr_t g_base = 0;
+std::atomic<bool> g_enabled{false};
+std::atomic<bool> g_dumped{false};
+ULONGLONG g_next = 0;
+int g_last = -1;
+
+// Every read of the game's memory goes through here.
+//
+// A live state machine may free anything under us, and a diagnostic that faults
+// is worse than none -- that lesson cost three sessions this week.
+bool read(std::uintptr_t at, void* into, std::size_t size) {
+    __try {
+        std::memcpy(into, reinterpret_cast<const void*>(at), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void hex_dump(const char* what, std::uintptr_t at, std::size_t bytes) {
+    static const char kDigits[] = "0123456789ABCDEF";
+    for (std::size_t off = 0; off < bytes; off += 16) {
+        unsigned char row[16]{};
+        if (!read(at + off, row, sizeof(row))) {
+            logger::info("  {} +{:03X}  <unreadable>", what, off);
+            return;
+        }
+        char text[64]{};
+        std::size_t o = 0;
+        for (const unsigned char c : row) {
+            text[o++] = kDigits[c >> 4];
+            text[o++] = kDigits[c & 0x0F];
+            text[o++] = ' ';
+        }
+        logger::info("  {} +{:03X}  {}", what, off, text);
+    }
+}
+
+// Every step announces itself before it acts.
+//
+// Four startups died today without saying where, because the work happened
+// before the logging. Here the line comes first, so a crash names the step.
+void dump_flow() {
+    logger::info("bootflow: --- dumping, step by step ---");
+
+    logger::info("bootflow: 1. context");
+    const auto get_context = reinterpret_cast<GetContextFn>(g_base + kGetContext);
+    const std::uintptr_t context = get_context();
+    logger::info("bootflow:    context = 0x{:012X}", context);
+    if (context == 0) {
+        return;
+    }
+
+    logger::info("bootflow: 2. manager");
+    const auto to_manager = reinterpret_cast<ToManagerFn>(g_base + kToManager);
+    const std::uintptr_t mgr = to_manager(context);
+    logger::info("bootflow:    manager = 0x{:012X}", mgr);
+    if (mgr == 0) {
+        return;
+    }
+
+    const std::uint32_t key = kBootFlow;
+
+    logger::info("bootflow: 3. does boot_flow exist?");
+    const auto exists = reinterpret_cast<ExistsFn>(g_base + kFlowExists);
+    logger::info("bootflow:    {}", exists(mgr, &key) != 0 ? "yes" : "no");
+
+    logger::info("bootflow: 4. current activity");
+    const auto current = reinterpret_cast<CurrentFn>(g_base + kCurrentActivity);
+    std::uint32_t activity = 0;
+    current(mgr, &activity, &key);
+    logger::info("bootflow:    {:#010X}{}", activity,
+                 activity == kLegalScreen ? "  (legal_screen)"
+                 : activity == kStinger   ? "  (stinger)"
+                                          : "");
+
+    logger::info("bootflow: 5. the flow object");
+    const auto map_find = reinterpret_cast<MapFindFn>(g_base + kMapFind);
+    std::uintptr_t* entry = map_find(mgr + 0x10, &key);
+    logger::info("bootflow:    entry = 0x{:012X}", reinterpret_cast<std::uintptr_t>(entry));
+    if (entry == nullptr) {
+        return;
+    }
+    std::uintptr_t flow = 0;
+    if (!read(reinterpret_cast<std::uintptr_t>(entry), &flow, sizeof(flow)) || flow == 0) {
+        logger::info("bootflow:    nothing behind the entry");
+        return;
+    }
+    logger::info("bootflow:    flow = 0x{:012X}", flow);
+
+    logger::info("bootflow: 6. the state stack, through vtable[+8]");
+    std::uintptr_t vtable = 0;
+    std::uintptr_t getter = 0;
+    if (!read(flow, &vtable, sizeof(vtable)) || vtable == 0 ||
+        !read(vtable + 8, &getter, sizeof(getter)) || getter == 0) {
+        logger::info("bootflow:    no vtable entry");
+        return;
+    }
+    const std::uintptr_t stack = reinterpret_cast<StackOfFn>(getter)(flow);
+    logger::info("bootflow:    stack = 0x{:012X}", stack);
+    if (stack == 0) {
+        return;
+    }
+
+    std::uintptr_t nodes = 0;
+    std::uint16_t depth = 0;
+    std::uint32_t fallback = 0;
+    read(stack + 0x10, &nodes, sizeof(nodes));
+    read(stack + 0x18, &depth, sizeof(depth));
+    read(stack + 0x38, &fallback, sizeof(fallback));
+    logger::info("bootflow:    nodes = 0x{:012X}, depth = {}, fallback id = {:#010X}", nodes, depth,
+                 fallback);
+    hex_dump("stack", stack, 0x60);
+
+    logger::info("bootflow: 7. the nodes");
+    for (std::uint16_t i = 0; i < depth && i < 16; ++i) {
+        std::uintptr_t node = 0;
+        if (!read(nodes - 8 + (static_cast<std::size_t>(i) + 1) * 8, &node, sizeof(node)) ||
+            node == 0) {
+            continue;
+        }
+        std::uint32_t id = 0;
+        read(node + 8, &id, sizeof(id));
+        logger::info("bootflow:  node {} at 0x{:012X}, id {:#010X}{}", i, node, id,
+                     id == kStinger       ? "  <- stinger, the state the mod redirects"
+                     : id == kLegalScreen ? "  <- legal_screen"
+                                          : "");
+        hex_dump("node", node, 0xC0);
+    }
+
+    logger::info("bootflow: --- done ---");
+}
+
+}  // namespace
+
+void init(std::uintptr_t module_base, bool enabled) {
+    g_base = module_base;
+    g_enabled.store(enabled, std::memory_order_relaxed);
+    if (!enabled) {
+        return;
+    }
+    std::uintptr_t global = 0;
+    read(module_base + kManagerGlobal, &global, sizeof(global));
+    logger::info("bootflow: armed. module 0x{:012X}, the manager global holds 0x{:012X}",
+                 module_base, global);
+}
+
+void tick() {
+    if (!g_enabled.load(std::memory_order_relaxed) || g_base == 0) {
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now < g_next) {
+        return;
+    }
+    g_next = now + 250;
+
+    // The predicate first, on its own, because it is the cheapest possible test
+    // of whether these offsets mean anything at all in this build of the game.
+    const auto predicate = reinterpret_cast<PredicateFn>(g_base + kOnLegalScreen);
+    int on = -1;
+    __try {
+        on = predicate() != 0 ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        logger::info("bootflow: the predicate faulted -- switching off, the offsets are wrong");
+        g_enabled.store(false, std::memory_order_relaxed);
+        return;
+    }
+
+    if (on != g_last) {
+        logger::info("bootflow: on legal_screen = {}", on == 1 ? "yes" : "no");
+        g_last = on;
+    }
+    if (on == 1 && !g_dumped.exchange(true)) {
+        dump_flow();
+    }
+}
+
+}  // namespace bootflow

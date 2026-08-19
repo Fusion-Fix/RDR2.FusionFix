@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "bars.h"
+#include "bootflow.h"
 #include "config.h"
 #include "dump.h"
 #include "fov.h"
@@ -508,6 +509,10 @@ DWORD WINAPI worker(LPVOID) {
     logger::info("RDR2.exe base 0x{:016X}, image size {} bytes ({:.1f} MB)", module.base,
                  module.size, static_cast<double>(module.size) / (1024.0 * 1024.0));
 
+    // Diagnostic, off unless the ini asks. It calls into the game to read the
+    // boot flow; after this week that is not something to leave armed.
+    bootflow::init(module.base, config::current().dump_boot_flow);
+
     if (const std::uintptr_t anchor = scan_until_found(module); anchor != 0) {
         const std::uintptr_t weight = anchor + patterns::letterbox::kWeight;
         g_letterbox_anchor = anchor;
@@ -897,6 +902,8 @@ DWORD WINAPI worker(LPVOID) {
                     }
                 }
             }
+
+            bootflow::tick();
 
             // Cheap, and it settles the question about the intro's side bars.
             bars::verify();

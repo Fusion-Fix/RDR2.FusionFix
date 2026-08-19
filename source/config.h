@@ -25,6 +25,12 @@ struct Settings {
     // true: expand the cutscene sideways instead, which shows scene the shot was
     // never framed to include.
     bool expand_cutscenes_sideways = false;
+
+    // Diagnostic: walk the boot UI flow once and write it to the log.
+    //
+    // Reads only, and calls into the game to do it. Not something to have on
+    // while playing, and off unless the ini says otherwise.
+    bool dump_boot_flow = false;
 };
 
 // Looks next to the plugin first, because that is where people expect a mod's
