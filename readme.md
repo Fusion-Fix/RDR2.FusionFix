@@ -94,6 +94,22 @@ frame later.
 </details>
 
 <details>
+<summary><b>Startup logo videos</b> — skippable, without touching a game file</summary>
+
+```ini
+[MAIN]
+SkipIntro = 1
+```
+
+The Rockstar logos are Bink videos, and this runs them through at once rather
+than replacing them. Off by default.
+
+The mods usually recommended for this swap two `.ymt` files and `startup.meta`
+instead, which disables Red Dead Online and is reported to soft-lock. Nothing
+here modifies a game file, and Online is unaffected.
+</details>
+
+<details>
 <summary><b>32:9 and wider</b> — the composition is kept, and you choose what happens to the rest</summary>
 
 21:9 is almost exactly the 2.35:1 frame cutscenes are composed for, so the

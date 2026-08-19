@@ -16,6 +16,7 @@
 #include "fov.h"
 #include "framing.h"
 #include "hunt.h"
+#include "intro.h"
 #include "log.h"
 #include "mem.h"
 #include "overlay.h"
@@ -499,6 +500,17 @@ DWORD WINAPI worker(LPVOID) {
         logger::info("MinHook initialised");
     }
 
+    // Before the signature scan, because the logos are already playing.
+    //
+    // The scan retries on a two-second timer against Arxan and the intro is
+    // long over by the time it succeeds. bink2w64.dll is an ordinary import of
+    // RDR2.exe and is loaded before any ASI, so this normally lands first try.
+    if (intro::init()) {
+        intro::set_skip(config::current().skip_intro);
+    } else {
+        logger::info("intro: bink2w64.dll not hooked yet -- retrying in the worker loop");
+    }
+
     const mem::Region module = mem::main_module();
     if (!module) {
         logger::info("ERROR: could not read the main module headers");
@@ -896,6 +908,13 @@ DWORD WINAPI worker(LPVOID) {
                         overlay::set_mode(wide ? overlay::Mode::Cover : overlay::Mode::Fitted);
                     }
                 }
+            }
+
+            // If bink2w64.dll was not there at startup, keep asking. Costs one
+            // GetModuleHandleW per tick once it has succeeded, and nothing
+            // after that.
+            if (!intro::ready() && intro::init()) {
+                intro::set_skip(config::current().skip_intro);
             }
 
             // Cheap, and it settles the question about the intro's side bars.
