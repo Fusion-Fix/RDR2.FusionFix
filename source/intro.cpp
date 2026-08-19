@@ -73,20 +73,23 @@ void report(const char* what, const char* name, void* bink) {
         return;
     }
 
-    // Only the logos, and only the ones shaped like one.
+    // The first video of the session, and nothing else.
     //
-    // The second clip of a session is 1920x440, a strip in the menu background
-    // rather than part of the intro. Jumping a looping background to its end
-    // moments after it opens is a good way to leave a menu half-built. A logo
-    // fills the frame, so the test is the shape; the strip is 4.36:1 and fails
-    // it by a mile. The count is a second fence -- whatever the intro is, it is
-    // over well before the fifth video of a session.
+    // "One of the first four" was my fence and it was too loose: the second
+    // clip is already the strip in the menu background, and a rule that can
+    // reach a video nobody asked it to reach is a rule waiting to break
+    // something. The intro is the first thing that plays, so first is the
+    // whole of it.
+    //
+    // The shape test stays as a second condition rather than a replacement:
+    // being first is what makes it the intro, filling the frame is what makes
+    // it a logo, and needing both costs nothing.
     const double aspect = static_cast<double>(head->width) / head->height;
     const bool full_frame = aspect > 1.6 && aspect < 1.96;
-    const bool early = n <= 4;
+    const bool first = n == 1;
 
     if (g_skip.load(std::memory_order_relaxed) && g_goto != nullptr && head->frames > 4 &&
-        full_frame && early) {
+        full_frame && first) {
         const std::uint32_t target = head->frames - 2;
         g_goto(bink, target, 0);
         logger::info("intro: {} #{} [{}] {}x{}, {} frames -- skipped to {}", what, n, magic(name),
