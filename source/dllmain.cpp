@@ -16,7 +16,6 @@
 #include "fov.h"
 #include "framing.h"
 #include "hunt.h"
-#include "intro.h"
 #include "log.h"
 #include "mem.h"
 #include "overlay.h"
@@ -499,14 +498,6 @@ DWORD WINAPI worker(LPVOID) {
     } else {
         logger::info("MinHook initialised");
     }
-
-    // Early, and this is the whole reason it works.
-    //
-    // bink2w64.dll is not in RDR2.exe's import table: the game loads it later
-    // and resolves its functions itself. Hooking Bink after that was the
-    // version that crashed, because by then the game was inside it. What goes
-    // in here is a hook on GetProcAddress, while the process is still quiet.
-    intro::init(config::current().skip_intro);
 
     const mem::Region module = mem::main_module();
     if (!module) {

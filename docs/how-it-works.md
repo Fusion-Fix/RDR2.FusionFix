@@ -702,6 +702,42 @@ one direction not yet tried.
 
 Press **F8** to bring the bars back. The field-of-view correction stays active.
 
+## Parked: skipping the startup logos
+
+Attempted, measured, and given up on at the right layer rather than by trial.
+
+The logos are Bink 2 videos: bink2w64.dll, opened from memory out of
+movies_0.rpf. A session opens two, and only the first is the intro -- the second
+is 1920x440, a strip in the menu background. Three ways in were tried:
+
+- **Suppressing BinkWait.** No effect at all. The two clips are 301 and 481
+  frames and 5.84 s passed between them, about 51 frames a second: playback runs
+  at the game's frame rate, not at Bink's pacing.
+- **Detouring the exports.** Works, and crashes. bink2w64.dll is not in
+  RDR2.exe's import table -- the game loads it late and resolves its functions
+  itself -- so patching from a retry loop lands while the game is executing
+  inside it. Moving the hook to load time, where the DLL is provably unused,
+  removed the race and the game still died.
+- **Hooking GetProcAddress** and handing out our own function pointers. Never
+  fired: the game resolves Bink's functions by some other route, which is what
+  an Arxan-protected binary tends to do.
+
+The reason all three were doomed is in the mods that do work, and it is not a
+mechanism at all. They replace `boot_launcher_flow.ymt`, which is a
+`rage__fwuiFlowBlock` -- a UI state machine with states named
+`legal_screen_activity_sentinel` and `stinger`. The intro is not a video being
+played. It is a flow that plays a video and waits for it to finish.
+
+So jumping the video to its end pulls the ground out from under a state machine
+that is still waiting, which is exactly what a black screen followed by the
+process exiting looks like. The layer to act on is the flow, not the playback,
+and reaching it at runtime means finding where that flow is loaded and steering
+it -- real work, and nothing to do with Bink.
+
+Worth keeping in mind if it is picked up again: the file-replacing mods disable
+Red Dead Online, by their own description, to avoid a ban for modified game
+files. Whatever is built here has to stay at runtime.
+
 ## Known limits
 
 - At the camera cut ending a cutscene the field of view jumps, because the game

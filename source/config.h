@@ -25,16 +25,6 @@ struct Settings {
     // true: expand the cutscene sideways instead, which shows scene the shot was
     // never framed to include.
     bool expand_cutscenes_sideways = false;
-
-    // Skip the startup logo videos.
-    //
-    // Applies at every resolution -- it has nothing to do with the framing.
-    //
-    // Off by default, unlike the FusionFix titles that ship it on. It has not
-    // been through a real startup yet, and a wrong guess here costs a hang
-    // before the main menu rather than a wrong picture. Turn it on once, see
-    // the log say so, then it can become the default.
-    bool skip_intro = false;
 };
 
 // Looks next to the plugin first, because that is where people expect a mod's
