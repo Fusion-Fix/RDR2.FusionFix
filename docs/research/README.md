@@ -132,3 +132,33 @@ at the Bink layer.
 Still needed: the stinger's node. The first walk arrived after the flow had
 already moved on, so the next build dumps on every change of activity instead
 of waiting for the legal screen.
+
+## Why the stinger never shows up, and where this stops
+
+Dumping on every change of activity gave a complete picture of the boot:
+
+```
+0xBAAB6434                      no state active
+0x43CB056E   legal_screen       14:02:03.177
+0xBAAB6434                      14:02:22.580     -> 19.4 s on the legal screen
+```
+
+The stinger is never reported. The flow file explains it: `stinger` and
+`legal_screen` are both states inside `legal_screen_activity_sentinel`, and the
+activity is the sentinel's ActivityID, so both report as `legal_screen`. As a
+state the stinger is short enough that the stack had already moved past it.
+
+That closes the door on copying the mod exactly. Its edit redirects the
+stinger's `to_legal` before the legal state is entered, and we cannot get a
+handle on the stinger in time.
+
+The better runtime move is the opposite one: the legal_screen node carries its
+own `next` link to `wait_for_profile` in text, so firing that link early ends
+the screen instead of preventing it. What is missing is the engine call that
+follows a link. It is not reachable by string search -- the link paths live in
+the loaded .ymt on the heap, not in the exe -- so it needs the flow engine's
+classes worked out from the state vtable at RVA +0x368DE70, whose constructor
+is FUN_7FF677D7A6D8 and which allocates 0x18 bytes.
+
+That is a Ghidra session, not a series of game restarts, which is the argument
+for doing it that way round next time.
