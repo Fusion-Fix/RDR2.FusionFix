@@ -36,6 +36,8 @@ std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_dumped{false};
 ULONGLONG g_next = 0;
 int g_last = -1;
+int g_faults = 0;
+constexpr int kMaxFaults = 480;  // 250 ms apart, so two minutes
 
 // Every read of the game's memory goes through here.
 //
@@ -75,6 +77,10 @@ void hex_dump(const char* what, std::uintptr_t at, std::size_t bytes) {
 // before the logging. Here the line comes first, so a crash names the step.
 void dump_flow() {
     logger::info("bootflow: --- dumping, step by step ---");
+
+    std::uintptr_t global = 0;
+    read(g_base + kManagerGlobal, &global, sizeof(global));
+    logger::info("bootflow: 0. the manager global now holds 0x{:012X}", global);
 
     logger::info("bootflow: 1. context");
     const auto get_context = reinterpret_cast<GetContextFn>(g_base + kGetContext);
@@ -199,9 +205,33 @@ void tick() {
     __try {
         on = predicate() != 0 ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logger::info("bootflow: the predicate faulted -- switching off, the offsets are wrong");
-        g_enabled.store(false, std::memory_order_relaxed);
+        // Keep trying rather than give up.
+        //
+        // The first run of this gave up on the first fault and called the
+        // offsets wrong. They may well be right: RDR2.exe is Arxan-packed and a
+        // function's body is still encrypted until the game has run it once --
+        // which is why the letterbox signatures in this same plugin need
+        // several seconds and a retry loop before they exist at all. Calling
+        // into an encrypted body faults exactly like a wrong address does.
+        //
+        // So: same treatment as the signature scan. Try for two minutes, say so
+        // once at the start and once at the end, and stay quiet in between.
+        const int n = ++g_faults;
+        if (n == 1) {
+            logger::info("bootflow: the predicate faults -- probably still encrypted, retrying");
+        } else if (n == kMaxFaults) {
+            logger::info("bootflow: still faulting after {} tries over {} s -- giving up. Either"
+                         " the offsets are wrong for this build, or the flow never ran.",
+                         n, n / 4);
+            g_enabled.store(false, std::memory_order_relaxed);
+        }
         return;
+    }
+
+    if (g_faults > 0) {
+        logger::info("bootflow: the predicate answers now, after {} faulted tries ({:.1f} s)",
+                     g_faults, static_cast<double>(g_faults) / 4.0);
+        g_faults = 0;
     }
 
     if (on != g_last) {
