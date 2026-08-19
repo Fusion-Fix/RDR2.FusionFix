@@ -85,3 +85,50 @@ failed: no hunting, one dump of one node.
 Not yet attempted, and the reason to be careful: this is a live state machine.
 Redirecting a link it is about to follow is exactly the class of change that
 closed the game four times when the same thing was tried a layer lower.
+
+## The walk worked, and the links are strings
+
+Confirmed in the game. Everything above holds, and the predicate needed 3.0
+seconds and twelve faulted attempts before it would answer -- Arxan, not wrong
+offsets. That distinction cost a startup: one fault is not evidence of a bad
+address in a packed binary.
+
+Live values from that run (module at 0x7FF664FA0000):
+
+```
+manager global   0x7FF668326F58        (zero until the manager is built)
+manager          0x7FF668E93998
+flow             0x7FF668E98F80
+state stack      0x7FF668E98F90        depth 2, fallback id joaat("boot_flow")
+node 0           id 0x3E5F366F         not a name from the flow file
+node 1           id 0x43CB056E         legal_screen
+```
+
+The node layout, read off node 1:
+
+```
++0x00   vtable
++0x08   id hash
++0x10   pointer back to the state stack
++0x40   a hash, 0xA1F39E22, not any name from the flow file
++0x58   the link target, as text
+```
+
+And the text at +0x58 was, verbatim:
+
+```
+^.^.profile_flow_activity_sentinel.wait_for_profile
+```
+
+which is exactly the `next` target the flow file gives `legal_screen`. So links
+are stored as their target path in characters, not as hashes, and the edit the
+.ymt mods make -- redirecting the stinger's `to_legal` from `legal_screen` to
+`^.stinger` -- is a string of the same shape sitting in a node.
+
+That makes the runtime version a text overwrite rather than pointer surgery,
+which is the mildest kind of patch available and a long way from what was tried
+at the Bink layer.
+
+Still needed: the stinger's node. The first walk arrived after the flow had
+already moved on, so the next build dumps on every change of activity instead
+of waiting for the legal screen.

@@ -37,6 +37,9 @@ std::atomic<bool> g_dumped{false};
 ULONGLONG g_next = 0;
 int g_last = -1;
 int g_faults = 0;
+std::uint32_t g_activity = 0;
+int g_dumps = 0;
+constexpr int kMaxDumps = 6;
 constexpr int kMaxFaults = 480;  // 250 ms apart, so two minutes
 
 // Every read of the game's memory goes through here.
@@ -68,6 +71,25 @@ void hex_dump(const char* what, std::uintptr_t at, std::size_t bytes) {
             text[o++] = ' ';
         }
         logger::info("  {} +{:03X}  {}", what, off, text);
+    }
+}
+
+// The current activity, through the chain the walk already proved works.
+bool current_activity(std::uint32_t* out) {
+    __try {
+        const std::uintptr_t context = reinterpret_cast<GetContextFn>(g_base + kGetContext)();
+        if (context == 0) {
+            return false;
+        }
+        const std::uintptr_t mgr = reinterpret_cast<ToManagerFn>(g_base + kToManager)(context);
+        if (mgr == 0) {
+            return false;
+        }
+        const std::uint32_t key = kBootFlow;
+        reinterpret_cast<CurrentFn>(g_base + kCurrentActivity)(mgr, out, &key);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 
@@ -234,11 +256,25 @@ void tick() {
         g_faults = 0;
     }
 
-    if (on != g_last) {
-        logger::info("bootflow: on legal_screen = {}", on == 1 ? "yes" : "no");
-        g_last = on;
+    (void)on;
+
+    // Dump on every change of activity, not only on the legal screen.
+    //
+    // The first successful walk arrived too late: by the time the predicate
+    // said yes, the flow was already on legal_screen and the stinger -- whose
+    // to_legal link is the one the .ymt mods redirect -- had been and gone.
+    // Watching the activity id catches each state as it becomes current.
+    std::uint32_t activity = 0;
+    if (!current_activity(&activity) || activity == g_activity) {
+        return;
     }
-    if (on == 1 && !g_dumped.exchange(true)) {
+    g_activity = activity;
+    logger::info("bootflow: activity is now {:#010X}{}", activity,
+                 activity == kStinger       ? "  (stinger)"
+                 : activity == kLegalScreen ? "  (legal_screen)"
+                                            : "");
+    if (g_dumps < kMaxDumps) {
+        ++g_dumps;
         dump_flow();
     }
 }
