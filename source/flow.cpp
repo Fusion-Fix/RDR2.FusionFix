@@ -42,8 +42,11 @@ std::size_t find(const char* data, std::size_t size, const char* needle, std::si
             from = at + 1;
         }
         return kNotFound;
-    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
-                                                                : EXCEPTION_CONTINUE_SEARCH) {
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        // Every exception, not only access violations. The filter used to let
+        // anything else through -- an in-page error on a region the game is
+        // paging would have gone unhandled and taken the thread with it, which
+        // is one of the two ways the last run could have ended where it did.
         return kFaulted;
     }
 }
@@ -55,8 +58,7 @@ bool dump(const char* data, std::size_t size, char* text, std::size_t text_len) 
             text[i] = (c >= 32 && c < 127) ? c : '.';
         }
         return true;
-    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
-                                                                : EXCEPTION_CONTINUE_SEARCH) {
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
@@ -126,14 +128,41 @@ void search() {
                  static_cast<double>(total) / (1024.0 * 1024.0));
 
     // Step one: where do the scene names live?
+    // Progress, and a limit.
+    //
+    // Three runs have now ended with the log stopping mid-scan and no way to
+    // tell whether that was a fault, a slow loop or the game being closed. A
+    // diagnostic that cannot say where it got to is not a diagnostic, so this
+    // one reports as it goes and gives up on the clock rather than never.
+    constexpr ULONGLONG kBudgetMs = 20000;
+    const ULONGLONG started = GetTickCount64();
+    std::size_t done = 0;
+    std::size_t scanned = 0;
+    std::size_t faulted = 0;
+    bool out_of_time = false;
+
     std::vector<std::uintptr_t> names;
     for (const auto needle : {kStinger, kLegal}) {
         for (const auto& a : areas) {
+            if (GetTickCount64() - started > kBudgetMs) {
+                out_of_time = true;
+                break;
+            }
+            if (++done % 400 == 0) {
+                logger::info("flow:   {} of {} regions, {:.0f} MB, {} ms", done, areas.size(),
+                             static_cast<double>(scanned) / (1024.0 * 1024.0),
+                             GetTickCount64() - started);
+            }
+            scanned += a.size;
             const auto* data = reinterpret_cast<const char*>(a.base);
             std::size_t from = 0;
             while (true) {
                 const std::size_t at = find(data, a.size, needle.data(), needle.size(), from);
-                if (at == kFaulted || at == kNotFound) {
+                if (at == kFaulted) {
+                    ++faulted;
+                    break;
+                }
+                if (at == kNotFound) {
                     break;
                 }
                 names.push_back(a.base + at);
@@ -149,8 +178,12 @@ void search() {
         }
     }
 
+    logger::info("flow: name pass done -- {} of {} regions, {:.0f} MB, {} ms, {} region(s) faulted{}",
+                 done, areas.size(), static_cast<double>(scanned) / (1024.0 * 1024.0),
+                 GetTickCount64() - started, faulted, out_of_time ? ", OUT OF TIME" : "");
+
     if (names.empty()) {
-        logger::info("flow: no scene names found -- the flow is not in memory as text");
+        logger::info("flow: no scene names found -- the flow is not in memory as text here");
         return;
     }
 
