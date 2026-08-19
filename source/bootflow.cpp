@@ -327,6 +327,48 @@ void dump_flow() {
             }
             logger::info("bootflow:    {} target string(s) in the window", hits);
 
+            // Every link path that is resident, not the ones I can guess.
+            //
+            // The area around the anchor is ordinary heap in 0x40 blocks with
+            // short names inline -- shader variables, UI object names -- and the
+            // link paths are individual small allocations scattered among them.
+            // There is no string table to walk, which is why a window around a
+            // node found nothing, and guessing "^.legal_screen" was never going
+            // to work: I do not know how the unmodded file spells it.
+            //
+            // Every target in the flow file starts with "^.", so that is the
+            // needle. This lists what is actually there and lets the game tell
+            // us the spelling.
+            if (anchor_found != 0) {
+                logger::info("bootflow: 8a. every \"^.\" path within 256 KB of the anchor");
+                constexpr std::ptrdiff_t kSpan = 256 * 1024;
+                const std::uintptr_t from_paths =
+                    anchor_found > kSpan ? anchor_found - kSpan : 0;
+                int paths = 0;
+                for (std::uintptr_t at = from_paths; at < anchor_found + kSpan && paths < 60; ++at) {
+                    char head[2]{};
+                    if (!read(at, head, sizeof(head)) || head[0] != '^' || head[1] != '.') {
+                        continue;
+                    }
+                    char text[96]{};
+                    if (!read(at, text, sizeof(text) - 1)) {
+                        continue;
+                    }
+                    std::size_t len = 0;
+                    while (len < sizeof(text) - 1 && text[len] >= 32 && text[len] < 127) {
+                        ++len;
+                    }
+                    text[len] = 0;
+                    if (len < 6) {
+                        continue;
+                    }
+                    logger::info("bootflow:    0x{:012X}  \"{}\"", at, text);
+                    ++paths;
+                    at += len;
+                }
+                logger::info("bootflow:    {} path(s) resident", paths);
+            }
+
             // Anchor on the string, not on the node.
             //
             // The one target that turned up sat at the same address in both
