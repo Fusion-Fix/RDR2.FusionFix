@@ -170,6 +170,10 @@ void init(std::uintptr_t module_base, bool enabled) {
     g_base = module_base;
     g_enabled.store(enabled, std::memory_order_relaxed);
     if (!enabled) {
+        // Said out loud, because the alternative wasted a startup: the setting
+        // was in the ini, the parser never reached it, and the silence looked
+        // exactly like a plugin that had run and found nothing.
+        logger::info("bootflow: off (DumpBootFlow is not set)");
         return;
     }
     std::uintptr_t global = 0;
