@@ -112,41 +112,78 @@ void* __stdcall open_opt_detour(const char* name, void* options) {
     return bink;
 }
 
-// Hand the game our wrapper instead of Bink's function.
+// Hooking Bink's exports, but at the only moment it is safe to.
 //
-// This exists because the direct way did not survive contact. Detouring the
-// exports means patching bink2w64.dll's code; the DLL is loaded late rather
-// than imported, so by the time the retry loop noticed it the game was already
-// executing inside it. Patching code that is running is a crash with a delay
-// fuse -- it worked twice and then closed the game on a black screen.
+// Attempt one patched the exports from the worker loop and crashed: the DLL is
+// loaded late rather than imported, so by the time the loop noticed it the game
+// was already executing inside it, and patching running code is a crash with a
+// delay fuse.
 //
-// Nothing of Bink's is patched here. The game asks for an address and gets
-// ours. The single hook is on GetProcAddress and goes in while the plugin
-// loads, before the game has started the threads that would race with it.
-FARPROC WINAPI getproc_detour(HMODULE module, LPCSTR name) {
-    FARPROC real = g_getproc_original(module, name);
+// Attempt two handed out our own function pointers from a GetProcAddress hook
+// and never fired at all -- the game resolves Bink's functions by some other
+// route, which is what an Arxan-protected binary tends to do.
+//
+// What is left is the first approach at the right time. Either bink2w64.dll is
+// already loaded when the plugin starts, and then nothing has played a video
+// yet, or it is not, and then the instant it appears is the one moment when it
+// is mapped and provably unused. LoadLibraryExW gives us that instant: the real
+// call runs first, so the loader lock is already released when the hooks go in.
+std::atomic<bool> g_bink_hooked{false};
 
-    // Ordinals carry no name to compare, and the prefix test keeps this cheap:
-    // GetProcAddress is called constantly and almost never for us.
-    if (real == nullptr || IS_INTRESOURCE(name) || std::strncmp(name, "Bink", 4) != 0) {
-        return real;
+void install(HMODULE bink) {
+    if (bink == nullptr || g_bink_hooked.exchange(true, std::memory_order_acq_rel)) {
+        return;
     }
 
-    if (std::strcmp(name, "BinkGoto") == 0) {
-        g_goto = reinterpret_cast<BinkGotoFn>(real);
-        return real;
+    g_goto = reinterpret_cast<BinkGotoFn>(GetProcAddress(bink, "BinkGoto"));
+    auto* open = GetProcAddress(bink, "BinkOpen");
+    auto* open_opt = GetProcAddress(bink, "BinkOpenWithOptions");
+
+    int hooked = 0;
+    if (open != nullptr &&
+        MH_CreateHook(reinterpret_cast<void*>(open), reinterpret_cast<void*>(&open_detour),
+                      reinterpret_cast<void**>(&g_open_original)) == MH_OK &&
+        MH_EnableHook(reinterpret_cast<void*>(open)) == MH_OK) {
+        ++hooked;
     }
-    if (std::strcmp(name, "BinkOpenWithOptions") == 0) {
-        g_open_opt_original = reinterpret_cast<BinkOpenOptFn>(real);
-        logger::info("intro: handing out our BinkOpenWithOptions");
-        return reinterpret_cast<FARPROC>(&open_opt_detour);
+    if (open_opt != nullptr &&
+        MH_CreateHook(reinterpret_cast<void*>(open_opt), reinterpret_cast<void*>(&open_opt_detour),
+                      reinterpret_cast<void**>(&g_open_opt_original)) == MH_OK &&
+        MH_EnableHook(reinterpret_cast<void*>(open_opt)) == MH_OK) {
+        ++hooked;
     }
-    if (std::strcmp(name, "BinkOpen") == 0) {
-        g_open_original = reinterpret_cast<BinkOpenFn>(real);
-        logger::info("intro: handing out our BinkOpen");
-        return reinterpret_cast<FARPROC>(&open_detour);
+
+    logger::info("intro: bink2w64.dll hooked ({} of 2 entry points, BinkGoto {})", hooked,
+                 g_goto != nullptr ? "found" : "MISSING -- nothing will be skipped");
+}
+
+using LoadLibraryExWFn = HMODULE(WINAPI*)(LPCWSTR, HANDLE, DWORD);
+LoadLibraryExWFn g_loadlib_original = nullptr;
+
+bool is_bink(LPCWSTR path) {
+    if (path == nullptr) {
+        return false;
     }
-    return real;
+    const wchar_t* leaf = path;
+    for (const wchar_t* p = path; *p != L'\0'; ++p) {
+        if (*p == L'\\' || *p == L'/') {
+            leaf = p + 1;
+        }
+    }
+    return _wcsicmp(leaf, L"bink2w64.dll") == 0;
+}
+
+HMODULE WINAPI loadlib_detour(LPCWSTR path, HANDLE file, DWORD flags) {
+    HMODULE module = g_loadlib_original(path, file, flags);
+
+    // Only for a real load: the flags below map the file for inspection rather
+    // than for running it, and there is nothing to hook in that.
+    constexpr DWORD kNotExecutable =
+        LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE;
+    if (module != nullptr && (flags & kNotExecutable) == 0 && is_bink(path)) {
+        install(module);
+    }
+    return module;
 }
 
 }  // namespace
@@ -155,33 +192,29 @@ bool init(bool enabled) {
     if (g_ready.exchange(true, std::memory_order_acq_rel)) {
         return false;  // once only
     }
-
-    // Off means not present: with the feature off this plugin has no business
-    // anywhere near the video path.
     if (!enabled) {
-        return false;
+        return false;  // off means this plugin is never near the video path
+    }
+    g_skip.store(true, std::memory_order_relaxed);
+
+    if (HMODULE bink = GetModuleHandleW(L"bink2w64.dll"); bink != nullptr) {
+        install(bink);
+        return true;
     }
 
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
-    if (kernel == nullptr) {
-        logger::info("intro: no kernel32 handle -- SkipIntro not installed");
-        return false;
-    }
-    auto* target = GetProcAddress(kernel, "GetProcAddress");
+    auto* target = kernel != nullptr ? GetProcAddress(kernel, "LoadLibraryExW") : nullptr;
     if (target == nullptr) {
-        logger::info("intro: GetProcAddress not found -- SkipIntro not installed");
+        logger::info("intro: LoadLibraryExW not found -- SkipIntro not installed");
         return false;
     }
-
-    if (MH_CreateHook(reinterpret_cast<void*>(target), reinterpret_cast<void*>(&getproc_detour),
-                      reinterpret_cast<void**>(&g_getproc_original)) != MH_OK ||
+    if (MH_CreateHook(reinterpret_cast<void*>(target), reinterpret_cast<void*>(&loadlib_detour),
+                      reinterpret_cast<void**>(&g_loadlib_original)) != MH_OK ||
         MH_EnableHook(reinterpret_cast<void*>(target)) != MH_OK) {
-        logger::info("intro: hooking GetProcAddress failed -- SkipIntro not installed");
+        logger::info("intro: hooking LoadLibraryExW failed -- SkipIntro not installed");
         return false;
     }
-
-    g_skip.store(true, std::memory_order_relaxed);
-    logger::info("intro: SkipIntro armed -- waiting for the game to ask Bink for its functions");
+    logger::info("intro: bink2w64.dll not loaded yet -- waiting for it");
     return true;
 }
 
