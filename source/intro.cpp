@@ -24,9 +24,11 @@ struct BinkHead {
 };
 
 using BinkOpenFn = void*(__stdcall*)(const char*, std::uint32_t);
+using BinkOpenOptFn = void*(__stdcall*)(const char*, void*);
 using BinkWaitFn = std::int32_t(__stdcall*)(void*);
 
 BinkOpenFn g_open_original = nullptr;
+BinkOpenOptFn g_open_opt_original = nullptr;
 BinkWaitFn g_wait_original = nullptr;
 
 std::atomic<bool> g_skip{false};
@@ -42,25 +44,37 @@ bool plausible(const BinkHead& head) {
            head.height <= 16384 && head.frames > 0 && head.frames <= 1000000;
 }
 
+// Shared by both entry points, because the game turned out to use the other
+// one: the first run hooked BinkOpen, saw BinkWait fire and BinkOpen never,
+// which means playback comes in through BinkOpenWithOptions.
+void report(const char* what, const char* name, void* bink) {
+    const int n = g_opened.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (bink == nullptr || n > 16) {
+        return;
+    }
+    const auto* head = static_cast<const BinkHead*>(bink);
+    if (plausible(*head)) {
+        logger::info("intro: {} #{} \"{}\" -> {}x{}, {} frames", what, n,
+                     name != nullptr ? name : "<null>", head->width, head->height,
+                     head->frames);
+    } else {
+        logger::info("intro: {} #{} \"{}\" -> struct does not read like a video"
+                     " ({:#010X} {:#010X} {:#010X})",
+                     what, n, name != nullptr ? name : "<null>", head->width, head->height,
+                     head->frames);
+    }
+}
+
+void* __stdcall open_opt_detour(const char* name, void* options) {
+    void* bink = g_open_opt_original(name, options);
+    report("BinkOpenWithOptions", name, bink);
+    return bink;
+}
+
 void* __stdcall open_detour(const char* name, std::uint32_t flags) {
     void* bink = g_open_original(name, flags);
-
-    const int n = g_opened.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (bink != nullptr && n <= 16) {
-        const auto* head = static_cast<const BinkHead*>(bink);
-        if (plausible(*head)) {
-            logger::info("intro: BinkOpen #{} \"{}\" flags 0x{:X} -> {}x{}, {} frames", n,
-                         name != nullptr ? name : "<null>", flags, head->width, head->height,
-                         head->frames);
-        } else {
-            // Worth saying loudly: it means the struct is not what we assume,
-            // and the skip stays off for the rest of the session.
-            logger::info("intro: BinkOpen #{} \"{}\" flags 0x{:X} -> struct does not read like a"
-                         " video ({:#010X} {:#010X} {:#010X}) -- not skipping",
-                         n, name != nullptr ? name : "<null>", flags, head->width, head->height,
-                         head->frames);
-        }
-    }
+    (void)flags;
+    report("BinkOpen", name, bink);
     return bink;
 }
 
@@ -95,6 +109,7 @@ bool init() {
     }
 
     auto* open = GetProcAddress(bink, "BinkOpen");
+    auto* open_opt = GetProcAddress(bink, "BinkOpenWithOptions");
     auto* wait = GetProcAddress(bink, "BinkWait");
     if (open == nullptr || wait == nullptr) {
         logger::info("intro: bink2w64.dll is loaded but BinkOpen/BinkWait are missing");
@@ -108,6 +123,16 @@ bool init() {
         logger::info("intro: hooking BinkOpen failed");
         g_ready.store(true, std::memory_order_release);
         return false;
+    }
+
+    // Reporting only, so a failure here is worth a line and nothing more.
+    if (open_opt != nullptr) {
+        if (MH_CreateHook(reinterpret_cast<void*>(open_opt),
+                          reinterpret_cast<void*>(&open_opt_detour),
+                          reinterpret_cast<void**>(&g_open_opt_original)) != MH_OK ||
+            MH_EnableHook(reinterpret_cast<void*>(open_opt)) != MH_OK) {
+            logger::info("intro: hooking BinkOpenWithOptions failed");
+        }
     }
 
     if (MH_CreateHook(reinterpret_cast<void*>(wait), reinterpret_cast<void*>(&wait_detour),
