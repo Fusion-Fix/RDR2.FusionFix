@@ -125,6 +125,60 @@ bool current_activity(std::uint32_t* out) {
     }
 }
 
+// RAGE keeps its arrays as a pointer followed by a u16 count and a u16
+// capacity, and the shared object is full of them:
+//
+//   +018  F0 A9 F4 22 90 02 00 00   02 00 02 00
+//         ^ elements                ^ count, capacity
+//
+// Reading that object as a flat run of pointers found nothing, which was the
+// mistake: the pointers are there, with the counters in between. This walks the
+// triples instead, and takes an element seriously only if it carries the node
+// vtable -- the one test that tells a node from bytes that look like one.
+void follow_arrays(const char* what, std::uintptr_t at, std::size_t span,
+                   std::uintptr_t node_vtable) {
+    int arrays = 0;
+    int nodes_found = 0;
+    for (std::size_t off = 0; off + 12 <= span; off += 8) {
+        std::uintptr_t elements = 0;
+        std::uint16_t count = 0;
+        std::uint16_t capacity = 0;
+        if (!read(at + off, &elements, sizeof(elements)) ||
+            !read(at + off + 8, &count, sizeof(count)) ||
+            !read(at + off + 10, &capacity, sizeof(capacity))) {
+            continue;
+        }
+        if (elements < 0x10000 || count == 0 || count > capacity || capacity > 4096) {
+            continue;
+        }
+        ++arrays;
+        logger::info("bootflow:    {} +{:03X}  array of {} (cap {}) at 0x{:012X}", what, off, count,
+                     capacity, elements);
+        for (std::uint16_t i = 0; i < count && i < 64; ++i) {
+            std::uintptr_t item = 0;
+            if (!read(elements + static_cast<std::size_t>(i) * 8, &item, sizeof(item)) ||
+                item < 0x10000) {
+                continue;
+            }
+            std::uintptr_t vt = 0;
+            std::uint32_t id = 0;
+            if (!read(item, &vt, sizeof(vt)) || vt != node_vtable ||
+                !read(item + 8, &id, sizeof(id))) {
+                continue;
+            }
+            const char* name = name_of(id);
+            logger::info("bootflow:      [{:2}] 0x{:012X}  id {:#010X}  {}{}", i, item, id,
+                         name != nullptr ? name : "<unnamed>",
+                         id == kStinger ? "   <<< the one the mod redirects" : "");
+            if (id == kStinger) {
+                hex_dump("stinger", item, 0xC0);
+            }
+            ++nodes_found;
+        }
+    }
+    logger::info("bootflow:    {}: {} array(s), {} node(s)", what, arrays, nodes_found);
+}
+
 // Every step announces itself before it acts.
 //
 // Four startups died today without saying where, because the work happened
@@ -244,30 +298,17 @@ void dump_flow() {
                      node_vtable);
         hex_dump("shared", shared, 0x100);
 
-        logger::info("bootflow:    reading it as pointers:");
-        int named = 0;
-        for (int i = 0; i < 64; ++i) {
-            std::uintptr_t candidate = 0;
-            if (!read(shared + static_cast<std::size_t>(i) * 8, &candidate, sizeof(candidate)) ||
-                candidate < 0x10000) {
-                continue;
-            }
-            std::uintptr_t vt = 0;
-            std::uint32_t id = 0;
-            if (!read(candidate, &vt, sizeof(vt)) || vt != node_vtable ||
-                !read(candidate + 8, &id, sizeof(id))) {
-                continue;
-            }
-            const char* name = name_of(id);
-            logger::info("bootflow:      [{:2}] 0x{:012X}  id {:#010X}  {}{}", i, candidate, id,
-                         name != nullptr ? name : "<unnamed>",
-                         id == kStinger ? "   <<< the one the mod redirects" : "");
-            if (id == kStinger) {
-                hex_dump("stinger", candidate, 0xC0);
-            }
-            ++named;
-        }
-        logger::info("bootflow:    {} node(s) behind the shared pointer", named);
+        follow_arrays("shared", shared, 0x100, node_vtable);
+    }
+
+    // The pointer at +0xF8, which lands 0x48 before the shared object -- the
+    // same allocation, so the rest of the structure is around there.
+    logger::info("bootflow: 8b. what the flow points at from +0xF8");
+    std::uintptr_t sibling = 0;
+    if (read(flow + 0xF8, &sibling, sizeof(sibling)) && sibling > 0x10000) {
+        logger::info("bootflow:    +0xF8 = 0x{:012X}", sibling);
+        hex_dump("f8", sibling, 0x100);
+        follow_arrays("f8", sibling, 0x100, node_vtable);
     }
 
     // The flow object in full. Its constructor clears five pointers at +0x108
