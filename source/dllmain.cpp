@@ -505,7 +505,7 @@ DWORD WINAPI worker(LPVOID) {
     // The scan retries on a two-second timer against Arxan and the intro is
     // long over by the time it succeeds. bink2w64.dll is an ordinary import of
     // RDR2.exe and is loaded before any ASI, so this normally lands first try.
-    if (intro::init()) {
+    if (intro::init(config::current().skip_intro)) {
         intro::set_skip(config::current().skip_intro);
     } else {
         logger::info("intro: bink2w64.dll not hooked yet -- retrying in the worker loop");
@@ -913,7 +913,7 @@ DWORD WINAPI worker(LPVOID) {
             // If bink2w64.dll was not there at startup, keep asking. Costs one
             // GetModuleHandleW per tick once it has succeeded, and nothing
             // after that.
-            if (!intro::ready() && intro::init()) {
+            if (!intro::ready() && intro::init(config::current().skip_intro)) {
                 intro::set_skip(config::current().skip_intro);
             }
 

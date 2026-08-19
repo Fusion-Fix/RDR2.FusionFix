@@ -15,7 +15,7 @@ namespace intro {
 // says so and does nothing, and the worker loop can call it again.
 //
 // Returns true once the hooks are in place.
-bool init();
+bool init(bool enabled);
 
 // Whether the hooks are installed.
 [[nodiscard]] bool ready();

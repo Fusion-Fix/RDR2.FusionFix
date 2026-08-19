@@ -26,12 +26,10 @@ struct BinkHead {
 
 using BinkOpenFn = void*(__stdcall*)(const char*, std::uint32_t);
 using BinkOpenOptFn = void*(__stdcall*)(const char*, void*);
-using BinkWaitFn = std::int32_t(__stdcall*)(void*);
 using BinkGotoFn = void(__stdcall*)(void*, std::uint32_t, std::int32_t);
 
 BinkOpenFn g_open_original = nullptr;
 BinkOpenOptFn g_open_opt_original = nullptr;
-BinkWaitFn g_wait_original = nullptr;
 BinkGotoFn g_goto = nullptr;
 
 std::atomic<bool> g_skip{false};
@@ -81,10 +79,30 @@ void report(const char* what, const char* name, void* bink) {
         // Not to the very last frame but two short of it, so the loop still
         // gets frames to fetch and cannot sit waiting for one that will never
         // arrive. That is the failure that would cost a hang before the menu.
-        if (g_skip.load(std::memory_order_relaxed) && g_goto != nullptr && head->frames > 4) {
+        // Only the logos, and only the ones that look like logos.
+        //
+        // The first run skipped everything Bink opened, and the second video
+        // is not an intro at all: 1920x440 is a strip in the menu background.
+        // Jumping a looping background to its end moments after it opens is
+        // exactly the kind of thing that leaves a menu half-built, and that
+        // run ended with the game closing itself on a black screen.
+        //
+        // A logo fills the frame, so the test is the shape: within a tenth of
+        // 16:9. The strip is 4.36:1 and fails it by a mile. The count is a
+        // second fence -- whatever the intro consists of, it is over long
+        // before the fifth video of a session.
+        const double aspect = static_cast<double>(head->width) / head->height;
+        const bool full_frame = aspect > 1.6 && aspect < 1.96;
+        const bool early = n <= 4;
+        if (g_skip.load(std::memory_order_relaxed) && g_goto != nullptr && head->frames > 4 &&
+            full_frame && early) {
             const std::uint32_t target = head->frames - 2;
             g_goto(bink, target, 0);
             logger::info("intro: skipped to frame {} of {}", target, head->frames);
+        } else if (g_skip.load(std::memory_order_relaxed)) {
+            logger::info("intro: left alone ({}, {} of the first four)",
+                         full_frame ? "fills the frame" : "not a full frame",
+                         early ? "one" : "not one");
         }
         logger::info("intro: {} #{} [{}] -> {}x{}, {} frames", what, n, magic(name),
                      head->width, head->height, head->frames);
@@ -108,30 +126,22 @@ void* __stdcall open_detour(const char* name, std::uint32_t flags) {
     report("BinkOpen", name, bink);
     return bink;
 }
-
-// Returning 0 means "no need to wait", so the game's playback loop runs the
-// video as fast as it can decode it. A few hundred frames go by in a moment.
-//
-// Deliberately not BinkGoto to the last frame, which would be the direct way
-// and is also the way to hang the game on startup if the loop then waits for a
-// frame that never arrives. This cannot hang: every frame still happens, just
-// without the pacing.
-std::int32_t __stdcall wait_detour(void* bink) {
-    if (g_skip.load(std::memory_order_relaxed)) {
-        const int n = g_waits_suppressed.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (n == 1) {
-            logger::info("intro: skipping -- Bink pacing suppressed from here");
-        }
-        return 0;
-    }
-    return g_wait_original(bink);
-}
-
 }  // namespace
 
-bool init() {
+bool init(bool enabled) {
     if (g_ready.load(std::memory_order_acquire)) {
         return true;
+    }
+
+    // Off means not present.
+    //
+    // The hooks used to go in regardless and only the behaviour was gated,
+    // which is the wrong shape: with the feature off there is no reason to be
+    // inside Bink's code at all, and after a startup that ended in the game
+    // closing itself, "off" has to mean a plugin that Bink never sees.
+    if (!enabled) {
+        g_ready.store(true, std::memory_order_release);
+        return false;
     }
 
     HMODULE bink = GetModuleHandleW(L"bink2w64.dll");
@@ -141,10 +151,9 @@ bool init() {
 
     auto* open = GetProcAddress(bink, "BinkOpen");
     auto* open_opt = GetProcAddress(bink, "BinkOpenWithOptions");
-    auto* wait = GetProcAddress(bink, "BinkWait");
     g_goto = reinterpret_cast<BinkGotoFn>(GetProcAddress(bink, "BinkGoto"));
-    if (open == nullptr || wait == nullptr) {
-        logger::info("intro: bink2w64.dll is loaded but BinkOpen/BinkWait are missing");
+    if (open == nullptr && open_opt == nullptr) {
+        logger::info("intro: bink2w64.dll is loaded but no BinkOpen entry point exists");
         g_ready.store(true, std::memory_order_release);  // do not ask again
         return false;
     }
@@ -167,16 +176,7 @@ bool init() {
         }
     }
 
-    if (MH_CreateHook(reinterpret_cast<void*>(wait), reinterpret_cast<void*>(&wait_detour),
-                      reinterpret_cast<void**>(&g_wait_original)) != MH_OK ||
-        MH_EnableHook(reinterpret_cast<void*>(wait)) != MH_OK) {
-        logger::info("intro: BinkOpen hooked, BinkWait not -- logging only, no skip");
-        g_ready.store(true, std::memory_order_release);
-        return false;
-    }
-
-    logger::info("intro: Bink hooked (BinkOpen 0x{:016X}, BinkWait 0x{:016X})",
-                 reinterpret_cast<std::uintptr_t>(open), reinterpret_cast<std::uintptr_t>(wait));
+    logger::info("intro: Bink hooked, skipping the startup logos");
     g_ready.store(true, std::memory_order_release);
     return true;
 }
