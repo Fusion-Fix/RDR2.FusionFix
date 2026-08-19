@@ -738,6 +738,35 @@ Worth keeping in mind if it is picked up again: the file-replacing mods disable
 Red Dead Online, by their own description, to avoid a ban for modified game
 files. Whatever is built here has to stay at runtime.
 
+### And why searching memory for it did not work either
+
+The runtime route was tried next: find the parsed flow in memory, redirect the
+one link, touch no file. It got one real result and then ran into a wall worth
+recording, because the wall is about method rather than about this feature.
+
+The result: the scene names are there. `legal_splash/stinger` was found at
+0x0217D610A2DA, and something at 0x025F0AB9EE30 pointed at it, in a small region
+whose surroundings looked like a table of like-sized entries -- a flow node.
+
+The wall: reading the game's heap runs at roughly 50-80 MB/s, because the cost
+is touching several gigabytes of cold memory rather than comparing it. Against
+2500 regions and 3 GB, a twelve-second budget covers about twenty regions. And
+the flow is transient -- two runs of the same build gave opposite answers, one
+finding the names 20 ms in and the next finding nothing in 4 GB and 40 seconds.
+Ordering by size, capping per region, sampling eight times across the boot: none
+of it changes the throughput, and the throughput is the problem.
+
+Three diagnostics in a row also stopped mid-scan with no closing line, and each
+time the cause was read off differently -- a fault, then arithmetic -- because
+none of them reported their own progress. That was the real defect. A scan that
+cannot say where it got to cannot be reasoned about, and adding progress lines
+turned three sessions of guessing into one clear answer.
+
+So the next step, if there is one, is static: find in Ghidra the code that loads
+`boot_launcher_flow` and work out the node layout from there. That costs a dump
+and some reading, and no game restarts at all -- which is the argument for it,
+after this feature spent a good many of them.
+
 ## Known limits
 
 - At the camera cut ending a cutscene the field of view jumps, because the game
