@@ -307,3 +307,40 @@ the flow graph, not one more string. That is a project, not a step.
 
 The option ships disarmed: it reports the address and writes nothing, so turning
 it on cannot break a startup.
+
+## The original flow, from the game's own RPF
+
+rschi extracted `data_0.rpf/data/ui/startup_data.rpf` and with it
+`boot_flow/boot_launcher_flow.ymt` -- the file the mod replaces. It is RBF,
+Rockstar's binary XML, so the game accepts both that and the plain XML the mod
+ships. A copy sits beside this file as `boot_launcher_flow.original.ymt`.
+
+This is the measurement that should have come first. It settles three things
+that a day of guessing did not.
+
+**The boot sequence, as shipped:**
+
+```
+account_picker_wrapper --failed/profile_changed/profile_unchanged-->
+    ^.^.legal_screen_activity_sentinel.stinger
+stinger      --to_legal--> ^.legal_screen
+legal_screen --next-->     ^.^.profile_flow_activity_sentinel.wait_for_profile
+wait_for_profile --next--> ^.language_screen_wrapper
+```
+
+**`^.legal_screen` really is the stinger's to_legal target.** The address I
+patched first was right, and the doubt I raised about it later -- that the
+stinger might use the qualified spelling -- was unfounded. The pointer-counting
+build that was meant to settle it never got the chance; this file answered it in
+a second and cost no startup.
+
+**The loop is the mod's, not mine.** Its file writes `^.stinger` into that link,
+which points a state at itself. Anyone using it gets the intro video forever,
+which means either the mod does not work as advertised or it is never loaded at
+all. Reproducing it faithfully was never going to succeed.
+
+**And there is a better lever one step earlier.** Three links leave the account
+picker and all three go to the stinger. Redirecting that single string sends the
+boot straight to `wait_for_profile` -- skipping the video and the legal screen
+together, and landing exactly where the legal screen would have sent it, rather
+than somewhere the flow has no reason to expect.

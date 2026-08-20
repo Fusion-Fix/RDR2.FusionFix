@@ -262,7 +262,25 @@ void collect_candidates() {
 // target, and redirecting it to the stinger itself is the entire edit the .ymt
 // mods make. Fourteen characters against nine, so the replacement fits where
 // the original sits and the rest is padded with nulls.
-constexpr char kFromPath[] = "^.legal_screen";
+// From the original boot_launcher_flow.ymt, extracted from the game's own RPF.
+//
+// The flow, as the game ships it:
+//
+//   account_picker_wrapper  --failed/profile_changed/profile_unchanged-->
+//   ^.^.legal_screen_activity_sentinel.stinger
+//   stinger  --to_legal-->  ^.legal_screen
+//   legal_screen  --next-->  ^.^.profile_flow_activity_sentinel.wait_for_profile
+//
+// Two things fall out of it. "^.legal_screen" really is the stinger's to_legal
+// target, so the address I doubted was right all along. And the .ymt mod writes
+// "^.stinger" there -- a link to its own state -- so the endless loop is in the
+// mod's own file, not something I introduced.
+//
+// The better lever is one step earlier. Three links leave the account picker
+// and all three go to the stinger; redirecting that one string skips the video
+// and the legal screen together, landing exactly where the legal screen would
+// have sent us.
+constexpr char kFromPath[] = "^.^.legal_screen_activity_sentinel.stinger";
 
 // The three ways the flow spells its way to the legal screen and back.
 //
@@ -443,7 +461,7 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
                 //
                 // So the option reports and does not write. Turning it on can
                 // no longer break anything.
-                constexpr bool kArmed = false;
+                constexpr bool kArmed = true;
                 if (kArmed && g_skip_intro.load(std::memory_order_relaxed) &&
                     g_patched.load() == 0) {
                     logger::info("intro: \"{}\" at 0x{:012X} -- redirecting what points at it",
