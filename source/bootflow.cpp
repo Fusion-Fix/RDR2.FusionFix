@@ -23,6 +23,18 @@ constexpr std::uintptr_t kCurrentActivity = 0x2CEEE58;  // (mgr, &out, &hash)
 constexpr std::uintptr_t kMapFind = 0x0450210;          // (map, &hash) -> entry
 constexpr std::uintptr_t kOnLegalScreen = 0x22CAA60;    // () -> bool
 
+// The path parser, found with a read watchpoint after Ghidra would not give it
+// up. It takes a target like "^.legal_screen", splits it on '.', hashes each
+// segment and writes the hashes into the caller's array:
+//
+//   strchr(path, '.') -> copy segment -> hash -> out[+0x10 + n*4], count at +0x70
+//
+// Which makes it the place to act. Not a pointer to redirect, not a string to
+// overwrite within its own length -- the path arrives as an argument, and an
+// argument can simply be a different string of ours. Every constraint that
+// defeated the last dozen attempts disappears here.
+constexpr std::uintptr_t kParsePath = 0x2C7F9A8;
+
 constexpr std::uint32_t kBootFlow = 0xBAAB6434;     // joaat("boot_flow")
 constexpr std::uint32_t kLegalScreen = 0x43CB056E;  // joaat("legal_screen")
 constexpr std::uint32_t kStinger = 0x5C23AF9B;      // joaat("stinger")
@@ -66,6 +78,7 @@ using CurrentFn = std::uint32_t* (*)(std::uintptr_t, std::uint32_t*, const std::
 using MapFindFn = std::uintptr_t* (*)(std::uintptr_t, const std::uint32_t*);
 using PredicateFn = char (*)();
 using StackOfFn = std::uintptr_t (*)(std::uintptr_t);
+using ParsePathFn = void (*)(void*, const char*);
 
 std::uintptr_t g_base = 0;
 std::atomic<bool> g_enabled{false};
@@ -1282,6 +1295,62 @@ std::intptr_t oodle_detour(const void* src, std::intptr_t src_size, void* dst,
     return produced;
 }
 
+ParsePathFn g_parse_original = nullptr;
+
+// What we hand the parser instead, and when.
+//
+// "^.legal_screen" is the stinger's to_legal: replacing it sends the boot past
+// the legal screen to where the legal screen itself goes.
+//
+// The account picker's link to the stinger is parsed earlier, possibly before
+// this hook exists; it is listed anyway, because if it is caught the intro
+// video goes too, and if it is not, nothing is lost.
+struct Substitution {
+    const char* from;
+    const char* to;
+};
+constexpr Substitution kSubstitutions[] = {
+    {"^.legal_screen", "^.^.profile_flow_activity_sentinel.wait_for_profile"},
+    {"^.^.legal_screen_activity_sentinel.stinger",
+     "^.^.profile_flow_activity_sentinel.wait_for_profile"},
+};
+
+void parse_path_detour(void* out, const char* path) {
+    if (path != nullptr && g_skip_intro.load(std::memory_order_relaxed)) {
+        __try {
+            for (const auto& s : kSubstitutions) {
+                if (std::strcmp(path, s.from) != 0) {
+                    continue;
+                }
+                logger::info("intro: parsing \"{}\" -- handing it \"{}\" instead", s.from, s.to);
+                g_parse_original(out, s.to);
+                g_patched.fetch_add(1);
+                return;
+            }
+            // Everything else is logged once so the boot's own paths are on
+            // record -- this is the first time we can see them as they are used
+            // rather than by hunting for them in the heap.
+            static std::atomic<int> seen{0};
+            if (seen.fetch_add(1) < 40) {
+                logger::info("intro:   parse \"{}\"", path);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    g_parse_original(out, path);
+}
+
+void hook_parse_path() {
+    auto* target = reinterpret_cast<void*>(g_base + kParsePath);
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&parse_path_detour),
+                      reinterpret_cast<void**>(&g_parse_original)) != MH_OK ||
+        MH_EnableHook(target) != MH_OK) {
+        logger::info("intro: hooking the path parser failed");
+        return;
+    }
+    logger::info("intro: path parser hooked at module +0x{:X}", kParsePath);
+}
+
 void hook_oodle() {
     HMODULE oodle = GetModuleHandleW(L"oo2core_5_win64.dll");
     if (oodle == nullptr) {
@@ -1400,6 +1469,10 @@ void init(std::uintptr_t module_base, bool enabled) {
         if (HANDLE thread = CreateThread(nullptr, 0, &early_thread, nullptr, 0, nullptr)) {
             CloseHandle(thread);
         }
+    }
+
+    if (g_skip_intro.load()) {
+        hook_parse_path();
     }
 
     std::uintptr_t global = 0;
