@@ -258,22 +258,31 @@ int count_pointers(std::uintptr_t string_at, const char* label) {
     char needle[sizeof(std::uintptr_t)];
     std::memcpy(needle, &string_at, sizeof(needle));
 
+    // Near the string, not across the whole heap.
+    //
+    // The first version swept every candidate region -- five gigabytes, one
+    // thread, in the middle of a round -- and the log simply stopped after the
+    // first header. A pointer to a parsed string lives in the structure that
+    // parsed it, which is the same allocation area, so sixteen megabytes either
+    // side is generous and costs milliseconds.
+    constexpr std::ptrdiff_t kWindow = 16 * 1024 * 1024;
+    const std::uintptr_t from = string_at > kWindow ? string_at - kWindow : 0;
+    const std::uintptr_t to = string_at + kWindow;
+
     int found = 0;
-    for (int i = 0; i < g_candidate_count; ++i) {
-        const Candidate region = g_candidates[i];
-        __try {
-            const char* data = reinterpret_cast<const char*>(region.base);
-            for (std::size_t off = 0; off + sizeof(needle) <= region.size; off += 8) {
-                if (std::memcmp(data + off, needle, sizeof(needle)) == 0) {
-                    if (found < 8) {
-                        logger::info("intro:     pointer at 0x{:012X}", region.base + off);
-                    }
-                    ++found;
-                }
+    __try {
+        for (std::uintptr_t at = from & ~std::uintptr_t{7}; at + sizeof(needle) <= to; at += 8) {
+            if (std::memcmp(reinterpret_cast<const void*>(at), needle, sizeof(needle)) != 0) {
+                continue;
             }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            continue;
+            if (found < 8) {
+                logger::info("intro:     pointer at 0x{:012X}, {:+} from the string", at,
+                             static_cast<std::ptrdiff_t>(at) - static_cast<std::ptrdiff_t>(string_at));
+            }
+            ++found;
         }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        logger::info("intro:     (the window ran into unreadable memory)");
     }
     logger::info("intro:   \"{}\" at 0x{:012X}: {} pointer(s)", label, string_at, found);
     return found;
