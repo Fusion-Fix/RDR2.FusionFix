@@ -941,25 +941,53 @@ void dump_flow() {
         std::uintptr_t node = 0;
         read(nodes - 8 + 8, &node, sizeof(node));
         if (node != 0) {
-            constexpr std::ptrdiff_t kWindow = 2 * 1024 * 1024;
+            // 64 MB, and both spellings.
+            //
+            // Two megabytes was far too tight: our own earlier log has these two
+            // 46 MB apart --
+            //
+            //   0x01979E064720  "^.^.legal_screen_activity_sentinel.stinger"
+            //   0x0197A0C810C0  "^.legal_screen"
+            //
+            // -- so the flow's strings are scattered across allocations rather
+            // than gathered. Both are worth having: the first skips the video
+            // and the legal screen together, the second skips only the legal
+            // screen, which is the smaller change and the one the original file
+            // says the stinger follows.
+            static const char* const kTargets[] = {
+                "^.^.legal_screen_activity_sentinel.stinger",
+                "^.legal_screen",
+            };
+            constexpr std::ptrdiff_t kWindow = 64 * 1024 * 1024;
             const std::uintptr_t from = node > kWindow ? node - kWindow : 0;
-            const std::size_t needle = std::strlen(kFromPath);
-            for (std::uintptr_t at = from; at < node + kWindow; ++at) {
-                char buffer[64]{};
-                if (!read(at, buffer, needle) || std::memcmp(buffer, kFromPath, needle) != 0) {
-                    continue;
+            for (const char* target : kTargets) {
+                const std::size_t needle = std::strlen(target);
+                for (std::uintptr_t at = from; at < node + kWindow; ++at) {
+                    char buffer[64]{};
+                    if (!read(at, buffer, needle) || std::memcmp(buffer, target, needle) != 0) {
+                        continue;
+                    }
+                    // Whole word only: "^.legal_screen" must not match inside
+                    // "^.legal_screen_activity_sentinel...".
+                    char after = 0;
+                    read(at + needle, &after, 1);
+                    if (after >= 32 && after < 127) {
+                        continue;
+                    }
+                    logger::info("intro: \"{}\" at 0x{:012X}, {:+} from a node", target, at,
+                                 static_cast<std::ptrdiff_t>(at) -
+                                     static_cast<std::ptrdiff_t>(node));
+                    const int n = redirect_pointers(at);
+                    logger::info("intro: {} pointer(s) now point at \"{}\"", n, kToPath);
+                    if (n > 0) {
+                        g_patched.fetch_add(1);
+                    }
+                    break;
                 }
-                logger::info("intro: \"{}\" at 0x{:012X}, {:+} from a node", kFromPath, at,
-                             static_cast<std::ptrdiff_t>(at) - static_cast<std::ptrdiff_t>(node));
-                const int n = redirect_pointers(at);
-                logger::info("intro: {} pointer(s) now point at \"{}\"", n, kToPath);
-                if (n > 0) {
-                    g_patched.fetch_add(1);
+                if (g_patched.load() > 0) {
+                    break;
                 }
-                break;
-            }
-            if (g_patched.load() == 0) {
-                logger::info("intro: \"{}\" not within 2 MB of a node", kFromPath);
+                logger::info("intro: \"{}\" not within 64 MB of a node", target);
             }
         }
     }
