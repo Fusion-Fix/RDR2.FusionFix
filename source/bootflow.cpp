@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <MinHook.h>
+
 #include <atomic>
 #include <cstring>
 
@@ -1110,6 +1112,68 @@ void set_skip_intro(bool on) {
     g_skip_intro.store(on, std::memory_order_relaxed);
 }
 
+// Patch the bytes on their way in from disk.
+//
+// Every attempt so far has raced the game for memory that already exists, and
+// lost: the account picker follows its link before second six, the flow file is
+// parsed before that, and nothing can be found reliably in between. The one
+// moment that is certainly earlier than all of it is the read itself.
+//
+// The .ymt lives in an RPF and arrives through ReadFile, which is kernel32 --
+// statically imported, hooked while the plugin loads, entirely outside Arxan's
+// reach. If the block that comes back contains the link, it is patched before
+// anything has looked at it.
+using ReadFileFn = BOOL(WINAPI*)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
+ReadFileFn g_readfile_original = nullptr;
+
+BOOL WINAPI readfile_detour(HANDLE file, LPVOID buffer, DWORD to_read, LPDWORD read_out,
+                            LPOVERLAPPED overlapped) {
+    const BOOL ok = g_readfile_original(file, buffer, to_read, read_out, overlapped);
+    if (!ok || buffer == nullptr || read_out == nullptr || !g_skip_intro.load() ||
+        g_patched.load() > 0) {
+        return ok;
+    }
+
+    const DWORD got = *read_out;
+    const std::size_t needle = std::strlen(kFromPath);
+    if (got < needle) {
+        return ok;
+    }
+
+    __try {
+        char* data = static_cast<char*>(buffer);
+        for (std::size_t i = 0; i + needle <= got; ++i) {
+            if (data[i] != kFromPath[0] || std::memcmp(data + i, kFromPath, needle) != 0) {
+                continue;
+            }
+            std::memcpy(data + i, kToPath, sizeof(kToPath) - 1);
+            std::memset(data + i + sizeof(kToPath) - 1, 0, needle - (sizeof(kToPath) - 1));
+            g_patched.fetch_add(1);
+            logger::info("intro: patched in a {} byte read, at offset {} -- \"{}\" is now \"{}\"",
+                         got, i, kFromPath, kToPath);
+            break;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return ok;
+}
+
+void hook_readfile() {
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    auto* target = kernel != nullptr ? GetProcAddress(kernel, "ReadFile") : nullptr;
+    if (target == nullptr) {
+        logger::info("intro: no ReadFile to hook");
+        return;
+    }
+    if (MH_CreateHook(reinterpret_cast<void*>(target), reinterpret_cast<void*>(&readfile_detour),
+                      reinterpret_cast<void**>(&g_readfile_original)) != MH_OK ||
+        MH_EnableHook(reinterpret_cast<void*>(target)) != MH_OK) {
+        logger::info("intro: hooking ReadFile failed");
+        return;
+    }
+    logger::info("intro: watching ReadFile for the boot flow's link");
+}
+
 void init(std::uintptr_t module_base, bool enabled) {
     g_base = module_base;
     g_enabled.store(enabled, std::memory_order_relaxed);
@@ -1120,6 +1184,10 @@ void init(std::uintptr_t module_base, bool enabled) {
         logger::info("bootflow: off (DumpBootFlow is not set)");
         return;
     }
+    if (g_skip_intro.load()) {
+        hook_readfile();
+    }
+
     InitializeCriticalSection(&g_seen_lock);
     collect_candidates();
     if (HANDLE collector = CreateThread(nullptr, 0, &collector_thread, nullptr, 0, nullptr)) {
