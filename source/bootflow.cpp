@@ -355,32 +355,42 @@ int count_pointers(std::uintptr_t string_at, const char* label) {
     return found;
 }
 
-int redirect_pointers(std::uintptr_t string_at) {
+int redirect_pointers(std::uintptr_t string_at, std::uintptr_t near) {
+    // Look where the pointer would be, not where the early scan left off.
+    //
+    // The first version walked g_candidates -- the heap scan's region list --
+    // which by the time the walk runs has been consumed down to whatever
+    // appeared last. That is why it reported zero pointers after fifty seconds
+    // of looking: wrong regions, and slowly.
+    //
+    // A pointer to a link target lives in the structure that follows the link,
+    // and those are the flow's own objects, next to the nodes. So the window
+    // goes around the node.
     std::memcpy(g_replacement, kToPath, sizeof(kToPath));
     const auto ours = reinterpret_cast<std::uintptr_t>(&g_replacement[0]);
 
     char needle[sizeof(std::uintptr_t)];
     std::memcpy(needle, &string_at, sizeof(needle));
 
+    constexpr std::ptrdiff_t kWindow = 16 * 1024 * 1024;
+    const std::uintptr_t from = near > kWindow ? near - kWindow : 0;
+    const std::uintptr_t to = near + kWindow;
+
     int redirected = 0;
-    for (int i = 0; i < g_candidate_count && redirected < 4; ++i) {
-        const Candidate region = g_candidates[i];
-        __try {
-            const char* data = reinterpret_cast<const char*>(region.base);
-            for (std::size_t off = 0; off + sizeof(needle) <= region.size; off += 8) {
-                if (std::memcmp(data + off, needle, sizeof(needle)) != 0) {
-                    continue;
-                }
-                *reinterpret_cast<std::uintptr_t*>(region.base + off) = ours;
-                logger::info("intro: pointer at 0x{:012X} now points at our own copy",
-                             region.base + off);
-                if (++redirected >= 4) {
-                    break;
-                }
+    __try {
+        for (std::uintptr_t at = from & ~std::uintptr_t{7}; at + sizeof(needle) <= to; at += 8) {
+            if (std::memcmp(reinterpret_cast<const void*>(at), needle, sizeof(needle)) != 0) {
+                continue;
             }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            continue;
+            *reinterpret_cast<std::uintptr_t*>(at) = ours;
+            logger::info("intro: pointer at 0x{:012X} ({:+} from the node) now points at our copy",
+                         at, static_cast<std::ptrdiff_t>(at) - static_cast<std::ptrdiff_t>(near));
+            if (++redirected >= 8) {
+                break;
+            }
         }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        logger::info("intro: the pointer window ran into unreadable memory");
     }
     return redirected;
 }
@@ -466,7 +476,7 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
                     g_patched.load() == 0) {
                     logger::info("intro: \"{}\" at 0x{:012X} -- redirecting what points at it",
                                  kFromPath, from + i);
-                    const int n = redirect_pointers(from + i);
+                    const int n = redirect_pointers(from + i, from + i);
                     logger::info("intro: {} pointer(s) redirected to \"{}\"", n, kToPath);
                     if (n > 0) {
                         g_patched.fetch_add(1);
@@ -977,7 +987,7 @@ void dump_flow() {
                     logger::info("intro: \"{}\" at 0x{:012X}, {:+} from a node", target, at,
                                  static_cast<std::ptrdiff_t>(at) -
                                      static_cast<std::ptrdiff_t>(node));
-                    const int n = redirect_pointers(at);
+                    const int n = redirect_pointers(at, node);
                     logger::info("intro: {} pointer(s) now point at \"{}\"", n, kToPath);
                     if (n > 0) {
                         g_patched.fetch_add(1);
