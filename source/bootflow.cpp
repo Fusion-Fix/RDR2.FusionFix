@@ -176,6 +176,7 @@ bool find_heap() {
     auto at = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
     const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
     int probed = 0;
+    std::size_t biggest = 0;
     while (at < limit) {
         MEMORY_BASIC_INFORMATION mbi{};
         if (VirtualQuery(reinterpret_cast<LPCVOID>(at), &mbi, sizeof(mbi)) == 0 ||
@@ -183,6 +184,12 @@ bool find_heap() {
             break;
         }
         const auto base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
+        if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+            (mbi.Protect & PAGE_READWRITE) != 0) {
+            if (mbi.RegionSize > biggest) {
+                biggest = mbi.RegionSize;
+            }
+        }
         if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
             (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 64u * 1024 * 1024) {
             ++probed;
@@ -196,6 +203,19 @@ bool find_heap() {
             }
         }
         at = base + mbi.RegionSize;
+    }
+
+    // Say why it failed, once, instead of returning a silent false.
+    //
+    // The last run produced no "early:" line at all, which could mean the pass
+    // never ran, the regions were never visited, or the probe read nothing --
+    // and there was no way to tell them apart. That is the same blindness that
+    // cost three sessions earlier this week, so it gets a line.
+    static bool reported = false;
+    if (!reported) {
+        reported = true;
+        logger::info("early: no region answered. {} candidate(s) over 64 MB probed, largest {} MB",
+                     probed, biggest / (1024 * 1024));
     }
     return false;
 }
@@ -664,6 +684,10 @@ void early_tick() {
     if (!g_enabled.load(std::memory_order_relaxed)) {
         return;
     }
+    static int ticks = 0;
+    if (++ticks == 1) {
+        logger::info("early: the heap pass is running");
+    }
     if (g_heap_base == 0 && !find_heap()) {
         return;  // nothing carrying paths yet; ask again next tick
     }
@@ -681,6 +705,27 @@ void early_tick() {
 
 }  // namespace
 
+DWORD WINAPI early_thread(LPVOID) {
+    // Its own thread, because the worker loop is too late by construction.
+    //
+    // bootflow::tick() runs inside the loop that only starts once the letterbox
+    // signature has been found, and that waits for Arxan -- seconds. So the
+    // "early" pass was never early: it began after the window it was built to
+    // catch had closed. That is why the last run produced no line at all.
+    //
+    // Nothing here calls the game, so none of that applies. It can run from the
+    // moment the plugin loads.
+    const ULONGLONG stop = GetTickCount64() + 60000;
+    while (GetTickCount64() < stop) {
+        early_tick();
+        if (g_heap_base != 0 && g_heap_at >= g_heap_size) {
+            break;
+        }
+        Sleep(20);
+    }
+    return 0;
+}
+
 void init(std::uintptr_t module_base, bool enabled) {
     g_base = module_base;
     g_enabled.store(enabled, std::memory_order_relaxed);
@@ -691,6 +736,10 @@ void init(std::uintptr_t module_base, bool enabled) {
         logger::info("bootflow: off (DumpBootFlow is not set)");
         return;
     }
+    if (HANDLE thread = CreateThread(nullptr, 0, &early_thread, nullptr, 0, nullptr)) {
+        CloseHandle(thread);
+    }
+
     std::uintptr_t global = 0;
     read(module_base + kManagerGlobal, &global, sizeof(global));
     logger::info("bootflow: armed. module 0x{:012X}, the manager global holds 0x{:012X}",
@@ -699,7 +748,6 @@ void init(std::uintptr_t module_base, bool enabled) {
 
 
 void tick() {
-    early_tick();
     if (!g_enabled.load(std::memory_order_relaxed) || g_base == 0) {
         return;
     }
