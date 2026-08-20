@@ -926,6 +926,44 @@ void dump_flow() {
         logger::info("bootflow:    {} named node(s) on the grid", found);
     }
 
+    // Patch from here, not from the heap scan.
+    //
+    // The scan is unreliable: it depends on the heap having grown, on the right
+    // region coming up early, and on the session lasting long enough. Three
+    // runs in a row it never reached the string, so the last test measured
+    // nothing at all.
+    //
+    // This walk, by contrast, works every time -- and the flow's strings sit
+    // within a few hundred kilobytes of a node, which is how they were found in
+    // the first place. It also runs at the first change of activity, which is
+    // before the stinger hands over to the legal screen.
+    if (g_skip_intro.load(std::memory_order_relaxed) && g_patched.load() == 0) {
+        std::uintptr_t node = 0;
+        read(nodes - 8 + 8, &node, sizeof(node));
+        if (node != 0) {
+            constexpr std::ptrdiff_t kWindow = 2 * 1024 * 1024;
+            const std::uintptr_t from = node > kWindow ? node - kWindow : 0;
+            const std::size_t needle = std::strlen(kFromPath);
+            for (std::uintptr_t at = from; at < node + kWindow; ++at) {
+                char buffer[64]{};
+                if (!read(at, buffer, needle) || std::memcmp(buffer, kFromPath, needle) != 0) {
+                    continue;
+                }
+                logger::info("intro: \"{}\" at 0x{:012X}, {:+} from a node", kFromPath, at,
+                             static_cast<std::ptrdiff_t>(at) - static_cast<std::ptrdiff_t>(node));
+                const int n = redirect_pointers(at);
+                logger::info("intro: {} pointer(s) now point at \"{}\"", n, kToPath);
+                if (n > 0) {
+                    g_patched.fetch_add(1);
+                }
+                break;
+            }
+            if (g_patched.load() == 0) {
+                logger::info("intro: \"{}\" not within 2 MB of a node", kFromPath);
+            }
+        }
+    }
+
     logger::info("bootflow: --- done ---");
 }
 
