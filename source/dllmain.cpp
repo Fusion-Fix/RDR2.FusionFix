@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <stacktrace>
 
 #include "bars.h"
 #include "bootflow.h"
@@ -475,7 +476,7 @@ DWORD WINAPI hotkey_thread(LPVOID) {
     return 0;
 }
 
-DWORD WINAPI worker(LPVOID) {
+void worker() {
     logger::open(g_self);
     logger::info("log file: {}", logger::path().empty()
                                      ? std::string("<none writable, debugger output only>")
@@ -484,7 +485,7 @@ DWORD WINAPI worker(LPVOID) {
     if (!host_is_rdr2()) {
         logger::info("host process is not RDR2.exe -- doing nothing");
         logger::close();
-        FreeLibraryAndExitThread(g_self, 0);
+        return;
     }
 
     report_environment();
@@ -504,7 +505,7 @@ DWORD WINAPI worker(LPVOID) {
     if (!module) {
         logger::info("ERROR: could not read the main module headers");
         logger::close();
-        return 0;
+        return;
     }
     logger::info("RDR2.exe base 0x{:016X}, image size {} bytes ({:.1f} MB)", module.base,
                  module.size, static_cast<double>(module.size) / (1024.0 * 1024.0));
@@ -1097,25 +1098,61 @@ DWORD WINAPI worker(LPVOID) {
         }
     }
     logger::close();
-    return 0;
 }
 
 }  // namespace
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) {
-        // First thing, before anything can fail: proof of load that survives an
-        // unwritable game folder, a missing thread, or a crash further down.
-        OutputDebugStringA("[RDR2.FusionFix] DLL_PROCESS_ATTACH\n");
+inline bool IsModuleUAL(HMODULE mod)
+{
+    if (GetProcAddress(mod, "IsUltimateASILoader") != NULL)
+        return true;
+    return false;
+}
 
-        g_self = module;
-        DisableThreadLibraryCalls(module);
-        // DllMain runs under the loader lock; everything real happens on our
-        // own thread.
-        if (HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr)) {
-            CloseHandle(thread);
+bool IsUALPresent()
+{
+    for (const auto& entry : std::stacktrace::current())
+    {
+        HMODULE hModule = NULL;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)entry.native_handle(), &hModule))
+        {
+            if (IsModuleUAL(hModule))
+                return true;
         }
-    } else if (reason == DLL_PROCESS_DETACH) {
+    }
+    return false;
+}
+
+void Init()
+{
+
+}
+
+extern "C"
+{
+    void __declspec(dllexport) InitializeASI()
+    {
+        static std::once_flag initFlag;
+        std::call_once(initFlag, []()
+        {
+            // First thing, before anything can fail: proof of load that survives an
+            // unwritable game folder, a missing thread, or a crash further down.
+            OutputDebugStringA("[RDR2.FusionFix] InitializeASI\n");
+
+            worker();
+        });
+    }
+}
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpReserved)
+{
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        g_self = hModule;
+        if (!IsUALPresent()) { InitializeASI(); }
+    }
+    if (reason == DLL_PROCESS_DETACH)
+    {
         fov::uninstall();
         overlay::restore();
         uibox::restore();
