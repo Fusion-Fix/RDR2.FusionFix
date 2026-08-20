@@ -1227,6 +1227,63 @@ void hook_oodle() {
     logger::info("intro: watching OodleLZ_Decompress for the boot flow's link");
 }
 
+// One layer down, where ReadFile itself ends up.
+//
+// Neither ReadFile nor Oodle ever fired, so the game reaches its archives by
+// some other path. ReadFile is only a wrapper around NtReadFile, and an engine
+// with its own streaming layer may well call that directly -- in which case
+// everything above it is invisible, which is exactly what the log shows.
+using NtReadFileFn = LONG(NTAPI*)(HANDLE, HANDLE, void*, void*, void*, void*, ULONG, void*, void*);
+NtReadFileFn g_ntread_original = nullptr;
+
+LONG NTAPI ntread_detour(HANDLE file, HANDLE event, void* apc, void* apc_ctx, void* status,
+                         void* buffer, ULONG length, void* offset, void* key) {
+    const LONG result =
+        g_ntread_original(file, event, apc, apc_ctx, status, buffer, length, offset, key);
+
+    if (result != 0 || buffer == nullptr || !g_skip_intro.load() || g_patched.load() > 0) {
+        return result;
+    }
+    const std::size_t needle = std::strlen(kFromPath);
+    if (length < needle) {
+        return result;
+    }
+
+    __try {
+        char* data = static_cast<char*>(buffer);
+        for (std::size_t at = 0; at + needle <= length; ++at) {
+            if (data[at] != kFromPath[0] || std::memcmp(data + at, kFromPath, needle) != 0) {
+                continue;
+            }
+            std::memcpy(data + at, kToPath, sizeof(kToPath) - 1);
+            std::memset(data + at + sizeof(kToPath) - 1, 0, needle - (sizeof(kToPath) - 1));
+            g_patched.fetch_add(1);
+            logger::info("intro: patched in a {} byte NtReadFile, at offset {} --"
+                         " \"{}\" is now \"{}\"",
+                         length, at, kFromPath, kToPath);
+            break;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return result;
+}
+
+void hook_ntreadfile() {
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto* target = ntdll != nullptr ? GetProcAddress(ntdll, "NtReadFile") : nullptr;
+    if (target == nullptr) {
+        logger::info("intro: no NtReadFile to hook");
+        return;
+    }
+    if (MH_CreateHook(reinterpret_cast<void*>(target), reinterpret_cast<void*>(&ntread_detour),
+                      reinterpret_cast<void**>(&g_ntread_original)) != MH_OK ||
+        MH_EnableHook(reinterpret_cast<void*>(target)) != MH_OK) {
+        logger::info("intro: hooking NtReadFile failed");
+        return;
+    }
+    logger::info("intro: watching NtReadFile too");
+}
+
 void hook_readfile() {
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     auto* target = kernel != nullptr ? GetProcAddress(kernel, "ReadFile") : nullptr;
@@ -1256,6 +1313,7 @@ void init(std::uintptr_t module_base, bool enabled) {
     if (g_skip_intro.load()) {
         hook_oodle();
         hook_readfile();
+        hook_ntreadfile();
     }
 
     InitializeCriticalSection(&g_seen_lock);
