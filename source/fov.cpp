@@ -61,45 +61,6 @@ constexpr int kLoggedCalls = 8;
 //                      explain why a longer transition looks worse.
 constexpr float kStartingStrength = 1.0f;
 std::atomic<float> g_strength{kStartingStrength};
-
-// Correct only while the letterbox is fully in, not while it slides.
-//
-// Ramping the correction with the bar weight was chosen early on so the
-// correction would arrive smoothly rather than snap. It was the wrong thing to
-// attach it to, and the measurement finally says why: during the whole
-// transition the game's own camera does not move. 322 of 436 corrections during
-// ramps arrive with in = 51.2820 exactly, the rest within 0.02 of it. The game
-// slides the bars over an unchanged frame and *then* cuts to the cutscene
-// camera.
-//
-// So the ramp is a mask, not a reframing -- and by following it we invent a
-// twelve-degree zoom that the unmodded game never performs, which then snaps
-// when the real cutscene camera arrives. In and back out, and the longer the
-// transition the further the excursion. That matches every report.
-//
-// Correcting only at a settled weight puts our change at the same moment as the
-// game's own cut, where it is hidden. The cost is that the correction can no
-// longer ease in -- but there was nothing to ease into.
-// Ramp the correction with the bar weight again, now that what it used to
-// amplify is gone.
-//
-// It was switched off when the transition judder was still unexplained, and the
-// reasoning then was sound as far as it went: during a fade-in the game does not
-// reframe -- the authored value sits at a constant 51.2820 for the whole ramp,
-// measured -- so following the bars invents a twelve-degree zoom the game never
-// performs.
-//
-// That observation still stands. What has changed is everything the ramp was
-// competing with: the shader-match tolerance was fifty times too wide, two
-// structures were corrected per frame, the tag verification checked a table that
-// contained authored values, our own output came back rounded past the tag, and
-// the focal-length clamp quietly reverted the result. Each of those turned the
-// ramp into a fight; none of them is left.
-//
-// So the choice is now what it should have been all along: a smooth invented
-// zoom, or two clean jumps at the cuts. One constant, and a judgement about
-// pixels rather than about correctness.
-constexpr bool kCorrectOnlySettled = false;
 constexpr float kSettledWeight = 0.999f;
 
 // Has the letterbox been fully in during this cutscene? Reset when the weight
@@ -156,31 +117,6 @@ constexpr bool kTraceDecisions = false;
 // clamp's value flows back into camera states, so the ring has to stay shared.
 constexpr bool kCorrectInClamp = true;
 constexpr bool kClampCorrectsOnlyWhileRamping = true;
-
-// TRIED AND REVERTED. Correcting every camera state in an established cutscene
-// compounds, exactly as the original design did, and the ring did not prevent
-// it.
-//
-// Measured on the shader constant, so on the picture rather than on our own
-// bookkeeping:
-//
-//   w 0.9999  ->  29.7821     correct: 39.3141 corrected once
-//   w 1.0000  ->  22.3802     2*atan(k*tan(29.78/2)) -- corrected twice
-//
-// 12.2887 appeared as well, a value that never occurs when only the rendered
-// camera is corrected. rschi saw it before the log did: "the picture is a bit
-// too close".
-//
-// Why the ring did not catch it: a corrected value reaching another state as
-// input does not arrive verbatim. It goes through the camera code, which is
-// arithmetic, and arithmetic destroys both the low mantissa bits carrying the
-// tag and any hope of exact equality. The ring can only catch verbatim copies --
-// which is precisely what the note above the tag says, and I built on it anyway.
-//
-// The one-frame gap after a cut therefore cannot be closed this way. Closing it
-// needs a signal that a cut has happened *before* the shader constant confirms
-// it, not a wider net.
-constexpr bool kCorrectAllWhenSettled = false;
 std::atomic<bool> g_force{false};
 std::atomic<bool> g_flatten{false};
 std::atomic<int> g_flatten_logged{0};
@@ -478,52 +414,6 @@ void remember_our_output(float value, int slot) {
 // is no width that catches our blended value without also catching something
 // that must not be caught.
 constexpr float kOursTolerance = 1e-5f;
-
-// What the ring cannot tell apart, and what can.
-//
-// The ring has to match across structures: its job is to recognise our own
-// output when the game hands it to a *different* camera state as input, which is
-// what compounded into a threefold zoom the last time it was missing. So it
-// cannot be replaced by a per-camera test -- that would bring the compounding
-// back, and that one is visible as a picture that is too close.
-//
-// But the two cases the ring confuses are distinguishable, just not by the value
-// alone:
-//
-//   copied from another structure -- the value *changed* to ours, because the
-//                                    game propagated it this frame
-//   an authored value that collides -- the value did not change; it is what this
-//                                    camera has been carrying all along
-//
-// Nothing copies a value that is already there. So a value that equals this
-// structure's own previous input is authored, whatever the ring says about it.
-//
-// REFUTED IN GAME, and the refutation is worth more than the idea was.
-//
-// The game copies one camera state into dozens of structures and does it again
-// on every call. A propagated value therefore looks *unchanged* from its second
-// call onwards -- indistinguishable from an authored one by exactly the test
-// above. The log showed it plainly: slots 3, 50, 25 and 27 all carrying the same
-// 39.3248, and then
-//
-//   MISS  slot 3  we wrote 22.3802, the picture shows 39.3141
-//
-// where 22.3802 is 39.3141 corrected twice. 200 of them in one session, visible
-// as a picture jittering frame by frame.
-//
-// So the discriminator does not exist in this form: "did the value change" says
-// nothing about where it came from when the source rewrites it every call. Not a
-// tuning problem -- the premise is wrong, and no threshold repairs it.
-//
-// Left in place, switched off, because the machinery it needed (per-slot input
-// history, per-object memory of our own writes) is sound and would be rebuilt
-// identically by whoever tries the next idea.
-// OFF. Measured in game: the picture jitters frame by frame in cutscenes, which
-// is the signature of a camera being corrected twice in some frames and not at
-// all in others. So one of the two rules below fires on cases it was not meant
-// for, and the reasoning above is wrong somewhere. The log says where; until
-// then this stays off and the ring alone decides, exactly as in v0.5.0.
-constexpr bool kIdentityTest = false;
 
 // The input this structure carried on the call before, maintained for every
 // slot on every call -- unlike g_dst_last_in, which only tracks the rendered
@@ -836,41 +726,6 @@ void forget_source_outputs() {
     }
 }
 
-// What we have written in the frame currently in progress.
-//
-// The per-slot rule was not enough, and the log says exactly why: in the frame
-// that still flickered, the two writes landed in *different* structures.
-//
-//   00:31:00.857  slot 29  correcting 51.2820 -> 39.3190     the authored camera
-//   00:31:00.857  slot 25  correcting 39.3184 -> 29.7806     our value, again
-//
-// Slot 25 had not been corrected that frame, so nothing stopped it. What the two
-// share is the frame, not the structure.
-//
-// Scoping the comparison to one frame is what makes a generous window safe here.
-// The ring spans half a second and has to be held at 1e-5, because widening it
-// was measured to swallow values that needed correcting. This set is emptied
-// every frame and holds at most a handful of entries, so 1e-3 cannot reach
-// anything but our own output: an authored value sits 0.3 relative from its
-// correction, three hundred times further out.
-// OFF, after three measurements that trade one artefact for another:
-//
-//   per structure only      cutscene flashes briefly   cinematic camera fine
-//   per frame, any weight   cutscene fixed             cinematic camera flickers
-//   per frame, settled only both flicker
-//
-// The middle row is the tempting one, but the manual cinematic camera is used in
-// ordinary play and the cutscene is one scene, so the version with no regression
-// wins. Restricting the rule to settled scenes helped neither, which says the
-// two regimes are not separable by weight here -- unlike the focal clamp, where
-// that same split worked.
-//
-// Kept whole, with the log lines that motivated it, because the diagnosis behind
-// it stands: the same camera really is corrected twice in one frame, in two
-// different structures. What is missing is a way to tell which of the two writes
-// the game will render, and that is not a value question either.
-constexpr bool kFrameOutputRule = false;
-
 constexpr std::size_t kFrameOutputs = 8;
 constexpr float kSameFrameOurs = 1e-3f;
 std::atomic<float> g_frame_outputs[kFrameOutputs]{};
@@ -887,16 +742,6 @@ void remember_frame_output(float value) {
     const std::size_t index =
         g_frame_output_next.fetch_add(1, std::memory_order_relaxed) % kFrameOutputs;
     g_frame_outputs[index].store(value, std::memory_order_relaxed);
-}
-
-bool written_this_frame(float value) {
-    for (std::size_t i = 0; i < kFrameOutputs; ++i) {
-        const float ours = g_frame_outputs[i].load(std::memory_order_relaxed);
-        if (ours != 0.0f && std::fabs(value - ours) <= std::fabs(ours) * kSameFrameOurs) {
-            return true;
-        }
-    }
-    return false;
 }
 
 // Records the gap since the previous call and returns what counts as "still the
@@ -925,49 +770,12 @@ double same_frame_window(long long now) {
     return window;
 }
 
-// The two correction sites must not share one ring.
-//
-// Proven from the decision trace, not argued. Every frame the focal clamp writes
-// 39.3141 into the ring -- its correction of another camera -- and that is, to
-// the last decimal, the cutscene camera's authored field of view.
-// ApplyCameraState reads the same ring, so every frame it takes that camera's
-// own authored value for our output and skips it:
-//
-//   FLIP skip-own slot 25  in 39.3141 -> out 39.3141   (every frame, 155 of them)
-//   FLIP CORRECT  slot 25  in 39.3131 -> out 29.7723   (the second write saves it)
-//
-// The structure is written twice per frame, and only the second write is
-// corrected. In the frames where that second write does not come, nothing is
-// corrected at all -- and those are exactly the visible faults:
-//
-//   23:02:56.801   skip-own(39.3141)                      <- the one-frame flash
-//   23:03:04.102   skip-own(39.3141), skip-not(27.9647)   <- and dozens in a row,
-//   ...                                                      the sustained jump
-//
-// So the clamp's outputs are invisible to ApplyCameraState from here on. The
-// other direction stays: the clamp still sees everything, because it does need
-// to recognise what ApplyCameraState just wrote or it would correct it twice.
-// OFF. Measured: the picture came out too close, which is the compounding
-// signature, so the sharing is load-bearing in *both* directions -- the clamp's
-// corrected value evidently flows back into camera states, and without seeing it
-// in the ring, ApplyCameraState corrects it a second time.
-//
-// That is worth knowing plainly: the ring cannot be split, and the value that
-// poisons it is written by the clamp. So the way out is not to hide the clamp's
-// output but to stop producing it -- see kCorrectInClamp, which is one constant
-// away and switches off the second correction site entirely.
-constexpr bool kSeparateRings = false;
-
 // `include_clamp` is what makes it asymmetric.
 int ring_match_index(float value, bool include_clamp) {
     for (std::size_t i = 0; i < kOutputRing; ++i) {
         const std::uint32_t bits = g_our_outputs[i].load(std::memory_order_relaxed);
         if (bits == 0) {
             continue;
-        }
-        if (kSeparateRings && !include_clamp &&
-            g_ring_slot[i].load(std::memory_order_relaxed) < 0) {
-            continue;  // written by the clamp; not ours as far as this site knows
         }
         float ours = 0.0f;
         std::memcpy(&ours, &bits, sizeof(ours));
@@ -980,50 +788,6 @@ int ring_match_index(float value, bool include_clamp) {
 
 bool matches_something_we_wrote(float value, bool include_clamp) {
     return ring_match_index(value, include_clamp) >= 0;
-}
-
-// Let the entry follow the value it stands for.
-//
-// The fade-out jump comes from the ring being outrun by its own value. While a
-// scene fades we write nothing new -- every call is recognised and skipped -- so
-// the ring keeps the number from the settled phase while the game blends the
-// real one a little further every frame:
-//
-//   16:16:44.360  skip-own slot 29  in 39.3194   recognised
-//   16:16:44.380  CORRECT  slot 29  in 39.3200   not recognised -> 32.4782
-//
-// 39.3200 against the stored 39.3190 is 2.5e-5 relative, outside the window. The
-// value never changed hands, it only drifted, and after enough frames of drift
-// the plugin corrects its own output for the second time.
-//
-// Updating the matching entry in place fixes that without touching the tolerance
-// and without growing the ring: the entry tracks the drift, so the distance to
-// be bridged stays one frame's worth instead of accumulating. Deliberately not
-// an append -- a dozen structures carry the same value each frame, and appending
-// would flood all thirty-two entries with one number and evict the other
-// cameras' history.
-// OFF. Measured: the fade-out jump stayed and a new flash appeared on the way
-// *in*, where nothing had been wrong. Following the value keeps the entry alive
-// but also lets it wander onto something that needed correcting -- on the way in
-// we write a fresh correction every frame, so an entry that drifts is an entry
-// that no longer stands for anything in particular.
-//
-// The diagnosis behind it holds and is worth keeping: during a fade-out the ring
-// is outrun by its own value, 39.3190 stored against 39.3200 arriving. The cure
-// is not to let the entry drift.
-constexpr bool kRefreshRingEntry = false;
-
-void refresh_ring_entry(float value, bool include_clamp) {
-    if (!kRefreshRingEntry) {
-        return;
-    }
-    const int hit = ring_match_index(value, include_clamp);
-    if (hit < 0) {
-        return;
-    }
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    g_our_outputs[hit].store(bits, std::memory_order_relaxed);
 }
 
 // Reports the entry a value matched: its value, its age, and the slot it was
@@ -1051,97 +815,7 @@ void log_ring_hit(const char* where, int slot, float value, float previous_input
 // Unqualified: the widest reading, kept for callers that only want to know
 // whether a value was ever ours at all.
 bool is_our_own_output(float value) { return matches_something_we_wrote(value, true); }
-
-// Make the collision impossible instead of trying to detect it.
-//
-// Two attempts at telling our own output from an authored value went wrong,
-// because the provenance of a float is not in the float. This gives up on
-// detecting and removes the ambiguity at the source: if a correction would land
-// close enough to an authored value to be confused with it, move it away.
-//
-// The flash was our 39.3139 against an authored 39.3141, 5e-6 apart inside a
-// 1e-5 window. Push our value four thousandths of a degree clear and the ring
-// cannot mistake the two: they are then ten times further apart than its
-// tolerance, with the round trip's own rounding of about 1e-4 absolute still
-// comfortably inside.
-//
-// What it costs: 0.004 deg on a 39 deg field is 1e-4 relative, a fraction of a
-// pixel at the frame edge, and the same order as the rounding the value picks up
-// anyway on its way through focal length.
-//
-// What it does not cost: a single decision. Nothing below reads a flag or takes
-// a branch it did not take before -- only the value we write changes, by an
-// amount nobody can see. That matters, because both previous attempts failed by
-// introducing a new way for the correction to compound, and this one cannot: at
-// worst it does nothing.
-// OFF. Tested in game and it changed nothing, unconditional offset included.
-//
-// Which settles the question rather than leaving it open: the flip-flop is not
-// caused by the two values coinciding, or moving ours 0.004 deg away would have
-// stopped it. Something else decides, frame by frame, whether that camera gets
-// corrected, and the value is only how it becomes visible.
-//
-// Kept, switched off, with the reasoning intact -- it is the cheapest way for
-// the next attempt to know this ground has been walked.
-constexpr bool kSeparateFromAuthored = false;
-
-// A correction that changes nothing must not be recorded as if it had.
-//
-// Both correction sites blend towards the full factor with the letterbox weight,
-// so at the start of a ramp they compute the value they were given. Remembering
-// that as our own output puts an authored value into the ring, and the ring then
-// mistakes that camera's own value for ours for as long as the entry lives.
-// Below this threshold the write is skipped entirely: no memory of it, and no
-// change to the picture, since there was none to make.
-// OFF with the rest. The reasoning still looks sound -- a correction that
-// changes nothing should not be remembered as if it had -- but it made no
-// measurable difference either, and shipping an unmeasured change is how the
-// last three regressions got in.
-constexpr bool kSkipTinyCorrections = false;
-constexpr float kMinimumCorrection = 0.05f;  // degrees
-
-// Values proven to be authored: seen as an input while matching nothing we ever
-// wrote. That proof is the point -- a guess here would poison the set.
-// Distinct values, not recent writes. The difference is the whole mechanism.
-//
-// The first version appended on every call that did not match the ring. That is
-// about 28 calls a frame, 1700 a second, into 32 seats: the set held twenty
-// milliseconds of history. By the time a correction swept across an authored
-// value, that value had long rotated out, so nothing was ever separated from it
-// and the flash could happen exactly as before -- which is what the second run
-// showed, unchanged.
-//
-// A scene has a handful of distinct authored fields of view, and they repeat.
-// Storing each only once turns twenty milliseconds of memory into the whole
-// cutscene.
-constexpr std::size_t kAuthoredRing = 64;
-std::atomic<std::uint32_t> g_authored[kAuthoredRing]{};
-std::atomic<std::size_t> g_authored_next{0};
 std::atomic<unsigned long long> g_separations{0};
-std::atomic<unsigned long long> g_tiny_skips{0};
-
-void remember_authored(float value) {
-    for (std::size_t i = 0; i < kAuthoredRing; ++i) {
-        const std::uint32_t seen = g_authored[i].load(std::memory_order_relaxed);
-        if (seen == 0) {
-            continue;
-        }
-        float known = 0.0f;
-        std::memcpy(&known, &seen, sizeof(known));
-        if (std::fabs(value - known) <= std::fabs(value) * kOursTolerance) {
-            return;  // already known
-        }
-    }
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    const std::size_t index =
-        g_authored_next.fetch_add(1, std::memory_order_relaxed) % kAuthoredRing;
-    g_authored[index].store(bits, std::memory_order_relaxed);
-}
-
-// Five times the ring's tolerance: close enough to be confused, and the value
-// has to clear all of it plus the rounding.
-constexpr float kConfusable = 5.0f * kOursTolerance;
 // Back to 0.004 with the tolerance it belongs to: ten times the 1e-5 window.
 constexpr float kSeparation = 0.004f;
 
@@ -1195,32 +869,6 @@ float separate_from_authored(float value) {
     if (kAlwaysOffset) {
         value += kSeparation;
     }
-    if (!kSeparateFromAuthored) {
-        return value;
-    }
-    // Four attempts, because stepping clear of one authored value can land on
-    // the next. Four steps is 0.016 deg, still invisible; giving up after that
-    // simply leaves today's behaviour.
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        bool collides = false;
-        for (std::size_t i = 0; i < kAuthoredRing; ++i) {
-            const std::uint32_t bits = g_authored[i].load(std::memory_order_relaxed);
-            if (bits == 0) {
-                continue;
-            }
-            float authored = 0.0f;
-            std::memcpy(&authored, &bits, sizeof(authored));
-            if (std::fabs(value - authored) <= std::fabs(value) * kConfusable) {
-                collides = true;
-                break;
-            }
-        }
-        if (!collides) {
-            return value;
-        }
-        value += kSeparation;
-        g_separations.fetch_add(1, std::memory_order_relaxed);
-    }
     return value;
 }
 
@@ -1272,19 +920,6 @@ bool near_enough(float a, float b) { return std::fabs(a - b) <= std::fabs(a) * k
 
 bool is_our_own_output_for(float value, float previous_input, float our_last, bool include_clamp) {
     if (!matches_something_we_wrote(value, include_clamp)) {
-        return false;
-    }
-    if (!kIdentityTest) {
-        return true;
-    }
-    if (our_last != 0.0f && near_enough(value, our_last)) {
-        return true;
-    }
-    if (previous_input != 0.0f && near_enough(value, previous_input)) {
-        // Unchanged since the last call and not something we put there: this
-        // camera's own authored value, and the ring matched by coincidence.
-        // This is the flash, caught.
-        g_identity_saves.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
     return true;
@@ -1546,9 +1181,6 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
     // causes the flash belongs to a camera we are *not* correcting -- it never
     // reaches that site. Every structure passes through here, and matching
     // nothing in the ring is proof the value is not ours.
-    if (kSeparateFromAuthored && !matches_something_we_wrote(original, true)) {
-        remember_authored(original);
-    }
 
     // Once per call, at the top: this is what advances the frame counter the
     // taint is dated against, and it must see every call, not only the ones that
@@ -2017,9 +1649,7 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
     // ramp the blend spring mixes states arithmetically, which destroys both the
     // tag and the exact match, and that is the ground the old design foundered
     // on. At a settled weight there is no such blend.
-    const bool settled_cutscene = kCorrectAllWhenSettled && weight >= kSettledWeight &&
-                                  g_reached_settled.load(std::memory_order_relaxed);
-    if (!is_rendered && !settled_cutscene) {
+    if (!is_rendered) {
         finish(original, "skip-not");
         return;
     }
@@ -2049,7 +1679,6 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
                                   ? g_dst_last_ours[slot].load(std::memory_order_relaxed)
                                   : 0.0f,
                               false)) {
-        refresh_ring_entry(original, false);
 
         g_current_ours.store(original, std::memory_order_relaxed);
         finish(original, "skip-own");
@@ -2134,11 +1763,6 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
             if (weight >= kSettledWeight) {
                 g_reached_settled.store(true, std::memory_order_relaxed);
             }
-            if (kCorrectOnlySettled && weight < kSettledWeight &&
-                !g_reached_settled.load(std::memory_order_relaxed)) {
-                finish(original, "sliding");
-                return;
-            }
             // k straight from the game's own bar height: it already divides by
             // the true backbuffer aspect, so this is correct in windowed mode
             // and at non-native resolutions without asking Windows.
@@ -2189,11 +1813,6 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
     // 0.05 deg on a 39 deg field is 0.13%, well under anything visible, and it
     // only ever skips the first half percent of a ramp -- where the correction is
     // smaller than that anyway. Above it nothing changes.
-    if (kSkipTinyCorrections && std::fabs(result - original) < kMinimumCorrection) {
-        g_tiny_skips.fetch_add(1, std::memory_order_relaxed);
-        finish(original, "skip-tiny");
-        return;
-    }
 
     // Already corrected in this frame? Then this is the second write, and the
     // second write is our own value coming back. See kOnePerSlotPerFrame.
@@ -2217,11 +1836,6 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
         // manual cinematic camera in free roam flickered consistently right
         // after its cut with this rule running through the ramp, which is what
         // that looks like from the outside.
-        if (kFrameOutputRule && written_this_frame(original)) {
-            g_second_writes.fetch_add(1, std::memory_order_relaxed);
-            finish(original, "skip-2nd");
-            return;
-        }
 
         const long long last =
             slot != kNoSlot ? g_dst_last_correct_at[slot].load(std::memory_order_relaxed) : 0;
@@ -2537,19 +2151,6 @@ void clamp_detour(std::uintptr_t camera) {
             // The clamp is where the poisoning was caught in the act: every one
             // of those ninety RINGHIT lines matched an entry this site had
             // written. Same rule as the other correction site, same reason.
-            if (kSkipTinyCorrections && std::fabs(corrected - before) < kMinimumCorrection) {
-                // Nothing worth writing, so nothing to remember or defend.
-                g_tiny_skips.fetch_add(1, std::memory_order_relaxed);
-            } else {
-                corrected = separate_from_authored(corrected);
-                corrected = tag(corrected);
-                remember_our_output(corrected, -1);  // -1: written by the clamp, not by a slot
-                g_clamp_last_ours[seat].store(corrected, std::memory_order_relaxed);
-                std::memcpy(reinterpret_cast<void*>(camera + patterns::kFocalClampFov), &corrected,
-                            sizeof(corrected));
-                before = corrected;  // so the clamp guard below compares against ours
-                ours = true;
-            }
         } else {
             ours = already_ours;
         }
@@ -2858,7 +2459,6 @@ unsigned long long identity_saves() { return g_identity_saves.load(std::memory_o
 
 unsigned long long separations() { return g_separations.load(std::memory_order_relaxed); }
 
-unsigned long long tiny_skips() { return g_tiny_skips.load(std::memory_order_relaxed); }
 
 unsigned long long second_writes() { return g_second_writes.load(std::memory_order_relaxed); }
 
