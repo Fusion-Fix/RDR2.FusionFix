@@ -212,7 +212,7 @@ void collect_candidates() {
     auto at = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
     const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
     std::size_t total = 0;
-    while (at < limit && g_candidate_count < 512) {
+    while (at < limit && g_candidate_count < 500) {
         MEMORY_BASIC_INFORMATION mbi{};
         if (VirtualQuery(reinterpret_cast<LPCVOID>(at), &mbi, sizeof(mbi)) == 0 ||
             mbi.RegionSize == 0) {
@@ -1037,6 +1037,28 @@ void dump_flow() {
     logger::info("bootflow: --- done ---");
 }
 
+// Collecting and scanning are different jobs, so they get different threads.
+//
+// A slow round used to block the next stocktake: the run before this scanned
+// 415 MB from 19.8 s to 30.3 s and never looked for new regions in between --
+// which is exactly when the flow file is loaded and exactly the memory worth
+// looking at. The transition we are trying to beat happened at 23.3 s, in the
+// middle of that blind stretch.
+//
+// So one thread does nothing but collect, every 150 ms, and the scanners take
+// the newest region first. Memory that appeared a moment ago is where a file
+// loaded a moment ago will be.
+DWORD WINAPI collector_thread(LPVOID) {
+    const ULONGLONG deadline = GetTickCount64() + 120000;
+    while (GetTickCount64() < deadline && g_patched.load() == 0) {
+        EnterCriticalSection(&g_seen_lock);
+        collect_candidates();
+        LeaveCriticalSection(&g_seen_lock);
+        Sleep(150);
+    }
+    return 0;
+}
+
 DWORD WINAPI early_thread(LPVOID) {
     // Rounds, not one pass.
     //
@@ -1056,17 +1078,14 @@ DWORD WINAPI early_thread(LPVOID) {
         if (GetTickCount64() > deadline) {
             break;
         }
-        const int index = g_next_candidate.fetch_add(1);
-        if (index >= g_candidate_count) {
-            // Out of work: one thread starts the next round, the rest wait.
-            EnterCriticalSection(&g_seen_lock);
-            if (g_next_candidate.load() >= g_candidate_count) {
-                g_candidate_count = 0;
-                collect_candidates();
-                g_next_candidate.store(0);
-            }
-            LeaveCriticalSection(&g_seen_lock);
-            Sleep(30);
+        int index = -1;
+        EnterCriticalSection(&g_seen_lock);
+        if (g_candidate_count > 0) {
+            index = --g_candidate_count;  // newest first
+        }
+        LeaveCriticalSection(&g_seen_lock);
+        if (index < 0) {
+            Sleep(20);  // the collector will bring more
             continue;
         }
         const Candidate region = g_candidates[index];
@@ -1103,6 +1122,9 @@ void init(std::uintptr_t module_base, bool enabled) {
     }
     InitializeCriticalSection(&g_seen_lock);
     collect_candidates();
+    if (HANDLE collector = CreateThread(nullptr, 0, &collector_thread, nullptr, 0, nullptr)) {
+        CloseHandle(collector);
+    }
     for (int i = 0; i < 4; ++i) {
         if (HANDLE thread = CreateThread(nullptr, 0, &early_thread, nullptr, 0, nullptr)) {
             CloseHandle(thread);
