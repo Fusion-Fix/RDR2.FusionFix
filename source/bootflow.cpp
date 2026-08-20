@@ -1309,10 +1309,27 @@ struct Substitution {
     const char* from;
     const char* to;
 };
+// One "^." more than the file says, because the runtime flow has one level
+// more than the file.
+//
+// The substitution worked -- both screens gone, no legal_screen activity in the
+// log at all -- and left a black screen, which is what a target that resolves to
+// nothing looks like. The reason is in the parser's own output:
+//
+//   feedback_context_switch.boot_screen_host.sign_in_flow_activity_sentinel.
+//   account_picker_activity_sentinel.account_picker_wrapper
+//
+// There is a sign_in_flow_activity_sentinel in there, and the .ymt extracted
+// from the game does not contain it. The boot flow is extended at runtime, so
+// from account_picker_wrapper "^.^." reaches that sentinel rather than
+// boot_screen_host, and the path went nowhere.
+//
+// Three steps up, then. This is also a warning for anything else read out of
+// that file: it describes the boot, but not the one that runs.
 constexpr Substitution kSubstitutions[] = {
-    {"^.legal_screen", "^.^.profile_flow_activity_sentinel.wait_for_profile"},
+    {"^.legal_screen", "^.^.^.profile_flow_activity_sentinel.wait_for_profile"},
     {"^.^.legal_screen_activity_sentinel.stinger",
-     "^.^.profile_flow_activity_sentinel.wait_for_profile"},
+     "^.^.^.profile_flow_activity_sentinel.wait_for_profile"},
 };
 
 void parse_path_detour(void* out, const char* path) {
