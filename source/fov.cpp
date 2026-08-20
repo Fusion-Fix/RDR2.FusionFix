@@ -2151,6 +2151,14 @@ void clamp_detour(std::uintptr_t camera) {
             // The clamp is where the poisoning was caught in the act: every one
             // of those ninety RINGHIT lines matched an entry this site had
             // written. Same rule as the other correction site, same reason.
+            corrected = separate_from_authored(corrected);
+            corrected = tag(corrected);
+            remember_our_output(corrected, -1);  // -1: written by the clamp, not by a slot
+            g_clamp_last_ours[seat].store(corrected, std::memory_order_relaxed);
+            std::memcpy(reinterpret_cast<void*>(camera + patterns::kFocalClampFov), &corrected,
+                        sizeof(corrected));
+            before = corrected;  // so the clamp guard below compares against ours
+            ours = true;
         } else {
             ours = already_ours;
         }
