@@ -144,24 +144,60 @@ std::uint32_t quick_hash(const char* text, std::size_t len) {
     return h;
 }
 
-void find_heap() {
+// Knock on each big region instead of searching them.
+//
+// The largest-region heuristic picked the wrong one: the strings sit in a
+// 621 MB region while a 692 MB one exists beside it. But they sit at its very
+// start -- the known path was 944 bytes in -- so a region identifies itself
+// from its first pages. Reading 64 KB of each candidate costs nothing, and only
+// the one that answers gets read properly.
+struct Found {
+    std::uintptr_t base;
+    std::size_t size;
+};
+
+bool region_has_paths(std::uintptr_t base) {
+    __try {
+        const char* data = reinterpret_cast<const char*>(base);
+        for (std::size_t i = 0; i + 16 < 64 * 1024; ++i) {
+            if (data[i] == '^' && data[i + 1] == '.' && data[i + 2] >= 32 && data[i + 2] < 127) {
+                return true;
+            }
+        }
+        return false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool find_heap() {
     SYSTEM_INFO si{};
     GetSystemInfo(&si);
     auto at = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
     const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
+    int probed = 0;
     while (at < limit) {
         MEMORY_BASIC_INFORMATION mbi{};
         if (VirtualQuery(reinterpret_cast<LPCVOID>(at), &mbi, sizeof(mbi)) == 0 ||
             mbi.RegionSize == 0) {
             break;
         }
+        const auto base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
         if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
-            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize > g_heap_size) {
-            g_heap_size = mbi.RegionSize;
-            g_heap_base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
+            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 64u * 1024 * 1024) {
+            ++probed;
+            if (region_has_paths(base)) {
+                g_heap_base = base;
+                g_heap_size = mbi.RegionSize;
+                logger::info("early: region 0x{:012X} ({} MB) answers on its first pages,"
+                             " after {} probe(s)",
+                             base, mbi.RegionSize / (1024 * 1024), probed);
+                return true;
+            }
         }
-        at = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        at = base + mbi.RegionSize;
     }
+    return false;
 }
 
 std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
@@ -628,18 +664,13 @@ void early_tick() {
     if (!g_enabled.load(std::memory_order_relaxed)) {
         return;
     }
-    if (g_heap_base == 0) {
-        find_heap();
-        if (g_heap_base == 0) {
-            return;
-        }
-        logger::info("early: heap 0x{:012X}, {} MB -- scanning it for \"^.\" paths", g_heap_base,
-                     g_heap_size / (1024 * 1024));
+    if (g_heap_base == 0 && !find_heap()) {
+        return;  // nothing carrying paths yet; ask again next tick
     }
     if (g_heap_at >= g_heap_size) {
         return;
     }
-    constexpr std::size_t kSlice = 24u * 1024 * 1024;
+    constexpr std::size_t kSlice = 8u * 1024 * 1024;
     const std::size_t length =
         (g_heap_size - g_heap_at) < kSlice ? (g_heap_size - g_heap_at) : kSlice;
     g_heap_at += scan_slice(g_heap_base + g_heap_at, length);
