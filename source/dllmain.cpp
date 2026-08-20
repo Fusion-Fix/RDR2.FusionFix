@@ -476,7 +476,7 @@ DWORD WINAPI hotkey_thread(LPVOID) {
     return 0;
 }
 
-void worker() {
+DWORD WINAPI worker(LPVOID) {
     logger::open(g_self);
     logger::info("log file: {}", logger::path().empty()
                                      ? std::string("<none writable, debugger output only>")
@@ -485,7 +485,7 @@ void worker() {
     if (!host_is_rdr2()) {
         logger::info("host process is not RDR2.exe -- doing nothing");
         logger::close();
-        return;
+        FreeLibraryAndExitThread(g_self, 0);
     }
 
     report_environment();
@@ -505,7 +505,7 @@ void worker() {
     if (!module) {
         logger::info("ERROR: could not read the main module headers");
         logger::close();
-        return;
+        return 0;
     }
     logger::info("RDR2.exe base 0x{:016X}, image size {} bytes ({:.1f} MB)", module.base,
                  module.size, static_cast<double>(module.size) / (1024.0 * 1024.0));
@@ -1098,6 +1098,7 @@ void worker() {
         }
     }
     logger::close();
+    return 0;
 }
 
 }  // namespace
@@ -1139,7 +1140,19 @@ extern "C"
             // unwritable game folder, a missing thread, or a crash further down.
             OutputDebugStringA("[RDR2.FusionFix] InitializeASI\n");
 
-            worker();
+            // On a thread, because worker() does not return.
+            //
+            // It waits for Arxan to decrypt -- up to two minutes of retries --
+            // and then loops for the rest of the session: the letterbox state is
+            // re-read every tick and the aspect decisions re-derived from it,
+            // which is what makes changing resolution mid-game work. Calling it
+            // here would block whoever called us, permanently.
+            //
+            // The thread still leaves DllMain, which was the point of the
+            // change: it is created out here, once the loader lock is gone.
+            if (HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr)) {
+                CloseHandle(thread);
+            }
         });
     }
 }
