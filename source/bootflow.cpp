@@ -5,6 +5,7 @@
 #include <MinHook.h>
 
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 
 #include "log.h"
@@ -1158,6 +1159,74 @@ BOOL WINAPI readfile_detour(HANDLE file, LPVOID buffer, DWORD to_read, LPDWORD r
     return ok;
 }
 
+// Oodle, which is where the bytes first exist as text.
+//
+// ReadFile never fired: the game does not read its archives that way. But RPF
+// contents are compressed, and the decompressing is done by oo2core_5_win64.dll
+// -- an ordinary DLL in the game folder, statically imported, no Arxan.
+//
+// Its output buffer is the first moment our string exists at all, and it exists
+// there before the parser has seen it. That is as early as an in-process patch
+// can possibly be.
+using OodleDecompressFn = std::intptr_t(*)(const void*, std::intptr_t, void*, std::intptr_t,
+                                           int, int, int, void*, void*, void*, void*, void*,
+                                           std::intptr_t, int);
+OodleDecompressFn g_oodle_original = nullptr;
+
+std::intptr_t oodle_detour(const void* src, std::intptr_t src_size, void* dst,
+                           std::intptr_t dst_size, int a, int b, int c, void* d, void* e, void* f,
+                           void* g, void* h, std::intptr_t i, int j) {
+    const std::intptr_t produced =
+        g_oodle_original(src, src_size, dst, dst_size, a, b, c, d, e, f, g, h, i, j);
+
+    if (produced <= 0 || dst == nullptr || !g_skip_intro.load() || g_patched.load() > 0) {
+        return produced;
+    }
+    const std::size_t needle = std::strlen(kFromPath);
+    if (static_cast<std::size_t>(produced) < needle) {
+        return produced;
+    }
+
+    __try {
+        char* data = static_cast<char*>(dst);
+        const std::size_t span = static_cast<std::size_t>(produced);
+        for (std::size_t at = 0; at + needle <= span; ++at) {
+            if (data[at] != kFromPath[0] || std::memcmp(data + at, kFromPath, needle) != 0) {
+                continue;
+            }
+            std::memcpy(data + at, kToPath, sizeof(kToPath) - 1);
+            std::memset(data + at + sizeof(kToPath) - 1, 0, needle - (sizeof(kToPath) - 1));
+            g_patched.fetch_add(1);
+            logger::info("intro: patched in a {} byte decompress, at offset {} --"
+                         " \"{}\" is now \"{}\"",
+                         produced, at, kFromPath, kToPath);
+            break;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return produced;
+}
+
+void hook_oodle() {
+    HMODULE oodle = GetModuleHandleW(L"oo2core_5_win64.dll");
+    if (oodle == nullptr) {
+        logger::info("intro: oo2core_5_win64.dll not loaded yet");
+        return;
+    }
+    auto* target = GetProcAddress(oodle, "OodleLZ_Decompress");
+    if (target == nullptr) {
+        logger::info("intro: OodleLZ_Decompress not found");
+        return;
+    }
+    if (MH_CreateHook(reinterpret_cast<void*>(target), reinterpret_cast<void*>(&oodle_detour),
+                      reinterpret_cast<void**>(&g_oodle_original)) != MH_OK ||
+        MH_EnableHook(reinterpret_cast<void*>(target)) != MH_OK) {
+        logger::info("intro: hooking OodleLZ_Decompress failed");
+        return;
+    }
+    logger::info("intro: watching OodleLZ_Decompress for the boot flow's link");
+}
+
 void hook_readfile() {
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     auto* target = kernel != nullptr ? GetProcAddress(kernel, "ReadFile") : nullptr;
@@ -1185,6 +1254,7 @@ void init(std::uintptr_t module_base, bool enabled) {
         return;
     }
     if (g_skip_intro.load()) {
+        hook_oodle();
         hook_readfile();
     }
 
