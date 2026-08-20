@@ -10,3 +10,391 @@ Store durable technical findings here (not only in chat):
 Use dated files, for example:
 
 - `2026-08-15-rdr2-entity-pool.md`
+
+---
+
+# 2026-08-19 - the boot UI flow, from Ghidra
+
+Static analysis after memory scanning failed (see how-it-works.md). All offsets
+are from the image base; the session's base was 0x7FF6750A0000.
+
+## What confirmed the ground
+
+`FUN_7FF67736AA60` is the predicate "is boot_flow currently on legal_screen",
+and it spells both hashes out:
+
+```c
+key = 0xBAAB6434;                       // joaat("boot_flow")
+if (flow_exists(mgr, &key)) {
+    register_hash_name(8, 0x43CB056E, "legal_screen");
+    key = 0xBAAB6434;
+    current_activity(mgr, &out, &key);
+    if (out == 0x43CB056E && DAT_7FF678F38B60 != 0) return 1;   // joaat("legal_screen")
+}
+```
+
+Both constants match what the plugin computed independently, so the hashing is
+plain joaat and the names from the mod's .ymt are the ones the game uses.
+
+## The addresses
+
+| Offset | What |
+|---|---|
+| `+0x3EC3FD0` | the flow manager, a static global |
+| `+0x0186CC0` | its accessor (takes the global above) |
+| `+0x0450210` | map lookup, hash to value |
+| `+0x2CF8284` | `flow_exists(mgr, &hash)` |
+| `+0x2CEEE58` | `current_activity(mgr, &out, &hash)` |
+| `+0x2CEEEC8` | activity id out of a state stack |
+| `+0x22CAA60` | the predicate above |
+| `+0x33A00F8` | string `"boot_flow/boot_launcher_flow"` |
+| `+0x35B2670` | string `"legal_screen"` |
+
+## The layout, as far as it is read
+
+From `current_activity`:
+
+```
+mgr + 0x10        hash map: flow-name-hash -> flow object
+flow              polymorphic; vtable[+8] returns the state stack
+```
+
+From the activity-id reader:
+
+```
+stack + 0x10      pointer to an array of node pointers
+stack + 0x18      u16 depth
+top node          array[depth - 1]
+node + 0x08       the state's id hash        <- e.g. joaat("stinger")
+stack + 0x38      fallback id when the stack is empty
+```
+
+## Where this leaves the skip
+
+The mod redirects one link: the stinger state's `to_legal`
+(joaat = 0xF3F78F30) from `legal_screen` to the stinger itself, so the legal
+state is never entered.
+
+The node layout above gets us to a live node by address rather than by
+searching -- manager, map lookup on joaat("boot_flow"), state stack, node with
+id 0x5C23AF9B. What is still unknown is where a node keeps its links. Finding
+that is now a targeted read of a hundred bytes at a known address during the
+boot, which is a different proposition from the multi-gigabyte scans that
+failed: no hunting, one dump of one node.
+
+Not yet attempted, and the reason to be careful: this is a live state machine.
+Redirecting a link it is about to follow is exactly the class of change that
+closed the game four times when the same thing was tried a layer lower.
+
+## The walk worked, and the links are strings
+
+Confirmed in the game. Everything above holds, and the predicate needed 3.0
+seconds and twelve faulted attempts before it would answer -- Arxan, not wrong
+offsets. That distinction cost a startup: one fault is not evidence of a bad
+address in a packed binary.
+
+Live values from that run (module at 0x7FF664FA0000):
+
+```
+manager global   0x7FF668326F58        (zero until the manager is built)
+manager          0x7FF668E93998
+flow             0x7FF668E98F80
+state stack      0x7FF668E98F90        depth 2, fallback id joaat("boot_flow")
+node 0           id 0x3E5F366F         not a name from the flow file
+node 1           id 0x43CB056E         legal_screen
+```
+
+The node layout, read off node 1:
+
+```
++0x00   vtable
++0x08   id hash
++0x10   pointer back to the state stack
++0x40   a hash, 0xA1F39E22, not any name from the flow file
++0x58   the link target, as text
+```
+
+And the text at +0x58 was, verbatim:
+
+```
+^.^.profile_flow_activity_sentinel.wait_for_profile
+```
+
+which is exactly the `next` target the flow file gives `legal_screen`. So links
+are stored as their target path in characters, not as hashes, and the edit the
+.ymt mods make -- redirecting the stinger's `to_legal` from `legal_screen` to
+`^.stinger` -- is a string of the same shape sitting in a node.
+
+That makes the runtime version a text overwrite rather than pointer surgery,
+which is the mildest kind of patch available and a long way from what was tried
+at the Bink layer.
+
+Still needed: the stinger's node. The first walk arrived after the flow had
+already moved on, so the next build dumps on every change of activity instead
+of waiting for the legal screen.
+
+## Why the stinger never shows up, and where this stops
+
+Dumping on every change of activity gave a complete picture of the boot:
+
+```
+0xBAAB6434                      no state active
+0x43CB056E   legal_screen       14:02:03.177
+0xBAAB6434                      14:02:22.580     -> 19.4 s on the legal screen
+```
+
+The stinger is never reported. The flow file explains it: `stinger` and
+`legal_screen` are both states inside `legal_screen_activity_sentinel`, and the
+activity is the sentinel's ActivityID, so both report as `legal_screen`. As a
+state the stinger is short enough that the stack had already moved past it.
+
+That closes the door on copying the mod exactly. Its edit redirects the
+stinger's `to_legal` before the legal state is entered, and we cannot get a
+handle on the stinger in time.
+
+The better runtime move is the opposite one: the legal_screen node carries its
+own `next` link to `wait_for_profile` in text, so firing that link early ends
+the screen instead of preventing it. What is missing is the engine call that
+follows a link. It is not reachable by string search -- the link paths live in
+the loaded .ymt on the heap, not in the exe -- so it needs the flow engine's
+classes worked out from the state vtable at RVA +0x368DE70, whose constructor
+is FUN_7FF677D7A6D8 and which allocates 0x18 bytes.
+
+That is a Ghidra session, not a series of game restarts, which is the argument
+for doing it that way round next time.
+
+## The flow object, and where the quick wins end
+
+Following the vtable from the dump gave the class rather than the graph.
+
+The object the walk calls "the stack" is a sub-object of the flow at `+0x10` --
+which is why the two addresses in the dump were 0x10 apart. Its constructor is
+`FUN_7FF675528F30`: it chains a base constructor (`FUN_7FF677D7C240`, size
+0x48), installs the vtable at `+0x33A3818`, clears `+0x108` to `+0x128`, and
+writes `0x17F031CD` at `+0x148`. The class runs to about 0x160 bytes.
+
+Its own state lives just past the middle:
+
+```
++0xA8   int, must be 0 for the flow to count as settled
++0xAC   bit flags, bits 0 and 1 tested together
++0xB0   int phase; 2 means running, and "does this flow exist" is really
+        "is its phase greater than 1"
+```
+
+What this rules out: the manager's API is read-only. All three of its methods --
+exists, current activity, and the two predicates beside them -- do the same map
+lookup and then read. Nothing there changes a flow, so a transition cannot be
+requested from outside; it lives in the flow object's own machinery.
+
+Which is where the cheap route ends. Finding the call that follows a link means
+working through the vtable at `+0x33A3818` method by method, and the link paths
+cannot help narrow it down because they are heap data from the .ymt rather than
+strings in the exe.
+
+That is a session of its own, and an honest estimate is hours rather than
+minutes. Everything needed to start one is above: the class, its constructor,
+its layout, the live addresses, and the fact that a node keeps its link target
+as text at `+0x58`.
+
+## The link paths, in the game's own spelling
+
+The enumeration worked and the method is the one to keep: search for `^.`,
+which every target in the flow file starts with, and let the game supply the
+spelling instead of guessing it. Eighteen paths were resident, clustered in
+about 16 KB:
+
+```
+^.^.profile_flow_activity_sentinel.wait_for_profile
+^.^.^.^.^.^.^.^.^.input_context_switch.rtp_patch_check
+^.^.^.^.^.to_bink_trailer_event_dispatcher.watch_bink_trailer
+^.^.^.^.^.^.^.^.^.input_context_switch.boot_flow_sign_out
+^.settings_menu_data_sentinel.host_settings_menu
+^.SV_Options.SP_OptionsList.Navigable.FocusY          (and more of the same)
+```
+
+So the boot flow's paths are there, including ones the .ymt never showed us.
+What is not there is the stinger's `to_legal`.
+
+The timings say why, and they are the real obstacle:
+
+```
++3.2 s   the predicate becomes callable at all   (Arxan finishes decrypting)
++3.6 s   activity = boot_flow, meaning the state stack is empty
++4.4 s   activity = legal_screen
+```
+
+The stinger runs in the first seconds, which is exactly the window where the
+game's own flow functions cannot be called because their bodies are still
+encrypted. By the time anything can be asked, the stinger is over. This is a
+sampling problem rather than a structural one -- five samples at 250 ms across
+the only 1.2 seconds available -- so the poll now runs at 30 ms once the code
+answers, and stays lazy while it does not.
+
+If that still misses it, the conclusion is not "try harder": it would mean the
+stinger is entirely inside the encrypted window, and reaching it needs
+something that does not depend on calling the game -- reading the paths out of
+the heap directly, anchored on one of the strings above rather than on a node.
+
+### And it is not a sampling problem after all
+
+Polling at 30 ms changed nothing:
+
+```
++5.8 s   the predicate becomes callable   (later than the run before)
++6.0 s   the state stack is empty
++6.8 s   legal_screen
+```
+
+The stinger is never observed, at any rate, because there is no rate that
+helps: it runs while every function that could answer is still encrypted. The
+window in which we may ask begins after the window we want to see.
+
+That closes the runtime route as it was being attempted. What remains is not a
+better poll but a different footing, and there are only three honest options:
+
+1. **Ship the two data files.** The mod's own approach. Two kilobytes, works
+   today, and both files are new rather than replacements. Costs the line in the
+   README that says no game files are modified, and carries whatever risk loose
+   files carry for Red Dead Online -- the file-replacing mods disable Online by
+   their own description.
+2. **Reach the heap without calling the game.** Reading memory needs no
+   decrypted code, so the strings are readable during the stinger even though
+   the functions are not. The obstacle is finding them: a full scan runs at
+   50-80 MB/s against gigabytes. It would need the region narrowed first, which
+   is possible -- the paths cluster in about 16 KB and sit among other UI
+   strings -- but it is a hunt, and hunts have cost this feature a lot already.
+3. **Leave it.** Everything above is written down; the ultrawide work is
+   unaffected and shipping.
+
+The measurement that would decide between 1 and 2 has not been made, and making
+it means more startups.
+
+## The link can be redirected. Redirecting it is not enough.
+
+The runtime route reached its end, and it reached it with the mechanism working
+rather than failing, which is worth stating precisely.
+
+What works, measured:
+
+- The stinger's `to_legal` target is the string `^.legal_screen`, found in the
+  game's own spelling by scanning the heap in rounds on four threads -- no game
+  function called, so Arxan's decryption schedule does not apply.
+- Exactly one pointer holds its address, and redirecting that pointer to a
+  string of ours succeeds, in time, without a crash.
+
+What does not work is any target we can name:
+
+| Target | Result |
+|---|---|
+| `^.stinger` (what the .ymt mods write) | the intro video loops forever, and nothing is learned about the legal screen |
+| `^.^.profile_flow_activity_sentinel.wait_for_profile` (where the legal screen goes) | black screen with only the game's cursor |
+
+The first row said "the legal screen never appears" until rschi pointed out that
+it cannot have: the legal screen comes *after* the intro video, and the loop
+means the boot never got that far. The observation is silent on the question it
+was supposed to answer, and reading it as a partial success was wrong. All that
+run established is that a link pointing at its own state loops, which is
+arithmetic rather than a bug. The .ymt mods can write it because they replace the entire flow, and
+whatever ends the stinger in their version lives in the parts of the file we are
+not reproducing. The second arrives at the profile flow before the boot has done
+what that state expects.
+
+So the lever is real, the correct setting for it is not known, and one of the
+two experiments produced no evidence at all rather than negative evidence. Finding it
+means understanding what the sentinel needs in order to complete -- the rest of
+the flow graph, not one more string. That is a project, not a step.
+
+The option ships disarmed: it reports the address and writes nothing, so turning
+it on cannot break a startup.
+
+## The original flow, from the game's own RPF
+
+rschi extracted `data_0.rpf/data/ui/startup_data.rpf` and with it
+`boot_flow/boot_launcher_flow.ymt` -- the file the mod replaces. It is RBF,
+Rockstar's binary XML, so the game accepts both that and the plain XML the mod
+ships. A copy sits beside this file as `boot_launcher_flow.original.ymt`.
+
+This is the measurement that should have come first. It settles three things
+that a day of guessing did not.
+
+**The boot sequence, as shipped:**
+
+```
+account_picker_wrapper --failed/profile_changed/profile_unchanged-->
+    ^.^.legal_screen_activity_sentinel.stinger
+stinger      --to_legal--> ^.legal_screen
+legal_screen --next-->     ^.^.profile_flow_activity_sentinel.wait_for_profile
+wait_for_profile --next--> ^.language_screen_wrapper
+```
+
+**`^.legal_screen` really is the stinger's to_legal target.** The address I
+patched first was right, and the doubt I raised about it later -- that the
+stinger might use the qualified spelling -- was unfounded. The pointer-counting
+build that was meant to settle it never got the chance; this file answered it in
+a second and cost no startup.
+
+**The loop is the mod's, not mine.** Its file writes `^.stinger` into that link,
+which points a state at itself. Anyone using it gets the intro video forever,
+which means either the mod does not work as advertised or it is never loaded at
+all. Reproducing it faithfully was never going to succeed.
+
+**And there is a better lever one step earlier.** Three links leave the account
+picker and all three go to the stinger. Redirecting that single string sends the
+boot straight to `wait_for_profile` -- skipping the video and the legal screen
+together, and landing exactly where the legal screen would have sent it, rather
+than somewhere the flow has no reason to expect.
+
+## Solved: hook the path parser
+
+It works. Both screens are gone, `legal_screen` never appears as an activity,
+and the game boots to the menu with no file touched.
+
+**Module `+0x2C7F9A8`** takes a link's target path as a string, splits it on
+`.`, hashes each segment and writes the hashes into the caller's array. Every
+link the flow follows goes through it. Ghidra would not lead there -- three
+routes ended in debug infrastructure and the parser metadata has no
+cross-references -- but a read watchpoint on `^.legal_screen` named it in one
+run, from twelve hits across five instructions.
+
+That changed the shape of the problem rather than the effort. A path arriving as
+an argument can be replaced by a string of ours: no pointer to redirect, no
+fourteen-byte budget, and no race for memory that already exists.
+
+```
+"^.^.legal_screen_activity_sentinel.stinger"
+    -> "^.^.^.profile_flow_activity_sentinel.wait_for_profile"
+```
+
+**Three steps up, not two.** The first attempt used two and produced a black
+screen with a cursor -- a destination that resolves to nothing. The parser's own
+log said why:
+
+```
+feedback_context_switch.boot_screen_host.sign_in_flow_activity_sentinel.
+account_picker_activity_sentinel.account_picker_wrapper
+```
+
+There is a `sign_in_flow_activity_sentinel` in the running flow that
+`boot_launcher_flow.ymt` does not contain. The boot is extended at runtime, so
+paths counted from the extracted file land one level short. That single fact
+also explains several earlier calculations that were made from the file and
+quietly wrong.
+
+### What this cost, and what to keep
+
+Everything below was built, measured and thrown away: suppressing BinkWait,
+detouring Bink's exports, handing out our own function pointers from
+GetProcAddress, hooking ReadFile, NtReadFile and Oodle, scanning the heap on
+four threads with region priorities and a collector thread, redirecting
+pointers, overwriting strings in place, and blanking scene names. Each failed
+for a reason worth knowing, and each reason is above.
+
+The two that generalise:
+
+- **Being early beats being fast.** Every memory-scanning variant lost the same
+  race, and no amount of throughput fixed an ordering problem. The hook wins
+  because the parse happens when the link is followed, not when the file loads.
+- **A diagnostic that cannot report its own progress is not a diagnostic.**
+  Three scans stopped mid-run and the cause was read differently each time,
+  because none of them logged where they had got to.

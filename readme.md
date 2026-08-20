@@ -94,6 +94,26 @@ frame later.
 </details>
 
 <details>
+<summary><b>Startup logos and the legal screen</b> — skippable, without touching a game file</summary>
+
+```ini
+[MAIN]
+SkipIntro = 1
+```
+
+Both are states in the game's boot UI flow. This points one link past them
+while the game runs, so it boots to the menu. Off by default.
+
+The mods usually recommended for this replace `boot_launcher_flow.ymt` and
+`startup.meta` on disk, which puts files in the game folder and, by their own
+description, disables Red Dead Online. Nothing here modifies a game file.
+
+It is tied to one game build: the function it hooks is found by address, and
+the plugin checks the version and stays out if it does not match.
+[How it was found](docs/research/README.md)
+</details>
+
+<details>
 <summary><b>32:9 and wider</b> — the composition is kept, and you choose what happens to the rest</summary>
 
 21:9 is almost exactly the 2.35:1 frame cutscenes are composed for, so the

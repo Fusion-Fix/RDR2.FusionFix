@@ -702,6 +702,71 @@ one direction not yet tried.
 
 Press **F8** to bring the bars back. The field-of-view correction stays active.
 
+## Parked: skipping the startup logos
+
+Attempted, measured, and given up on at the right layer rather than by trial.
+
+The logos are Bink 2 videos: bink2w64.dll, opened from memory out of
+movies_0.rpf. A session opens two, and only the first is the intro -- the second
+is 1920x440, a strip in the menu background. Three ways in were tried:
+
+- **Suppressing BinkWait.** No effect at all. The two clips are 301 and 481
+  frames and 5.84 s passed between them, about 51 frames a second: playback runs
+  at the game's frame rate, not at Bink's pacing.
+- **Detouring the exports.** Works, and crashes. bink2w64.dll is not in
+  RDR2.exe's import table -- the game loads it late and resolves its functions
+  itself -- so patching from a retry loop lands while the game is executing
+  inside it. Moving the hook to load time, where the DLL is provably unused,
+  removed the race and the game still died.
+- **Hooking GetProcAddress** and handing out our own function pointers. Never
+  fired: the game resolves Bink's functions by some other route, which is what
+  an Arxan-protected binary tends to do.
+
+The reason all three were doomed is in the mods that do work, and it is not a
+mechanism at all. They replace `boot_launcher_flow.ymt`, which is a
+`rage__fwuiFlowBlock` -- a UI state machine with states named
+`legal_screen_activity_sentinel` and `stinger`. The intro is not a video being
+played. It is a flow that plays a video and waits for it to finish.
+
+So jumping the video to its end pulls the ground out from under a state machine
+that is still waiting, which is exactly what a black screen followed by the
+process exiting looks like. The layer to act on is the flow, not the playback,
+and reaching it at runtime means finding where that flow is loaded and steering
+it -- real work, and nothing to do with Bink.
+
+Worth keeping in mind if it is picked up again: the file-replacing mods disable
+Red Dead Online, by their own description, to avoid a ban for modified game
+files. Whatever is built here has to stay at runtime.
+
+### And why searching memory for it did not work either
+
+The runtime route was tried next: find the parsed flow in memory, redirect the
+one link, touch no file. It got one real result and then ran into a wall worth
+recording, because the wall is about method rather than about this feature.
+
+The result: the scene names are there. `legal_splash/stinger` was found at
+0x0217D610A2DA, and something at 0x025F0AB9EE30 pointed at it, in a small region
+whose surroundings looked like a table of like-sized entries -- a flow node.
+
+The wall: reading the game's heap runs at roughly 50-80 MB/s, because the cost
+is touching several gigabytes of cold memory rather than comparing it. Against
+2500 regions and 3 GB, a twelve-second budget covers about twenty regions. And
+the flow is transient -- two runs of the same build gave opposite answers, one
+finding the names 20 ms in and the next finding nothing in 4 GB and 40 seconds.
+Ordering by size, capping per region, sampling eight times across the boot: none
+of it changes the throughput, and the throughput is the problem.
+
+Three diagnostics in a row also stopped mid-scan with no closing line, and each
+time the cause was read off differently -- a fault, then arithmetic -- because
+none of them reported their own progress. That was the real defect. A scan that
+cannot say where it got to cannot be reasoned about, and adding progress lines
+turned three sessions of guessing into one clear answer.
+
+So the next step, if there is one, is static: find in Ghidra the code that loads
+`boot_launcher_flow` and work out the node layout from there. That costs a dump
+and some reading, and no game restarts at all -- which is the argument for it,
+after this feature spent a good many of them.
+
 ## Known limits
 
 - At the camera cut ending a cutscene the field of view jumps, because the game

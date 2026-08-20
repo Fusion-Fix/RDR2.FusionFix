@@ -110,6 +110,21 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
                 logger::info("config:   line {}: '{}' is not true or false, keeping the default",
                              line_number, value);
             }
+        } else if (key == "skipintro") {
+            bool parsed = false;
+            if (parse_bool(value, parsed)) {
+                settings.skip_intro = parsed;
+                logger::info("config:   SkipIntro = {}", parsed ? "true" : "false");
+            }
+        } else if (key == "dumpbootflow") {
+            bool parsed = false;
+            if (parse_bool(value, parsed)) {
+                settings.dump_boot_flow = parsed;
+                logger::info("config:   DumpBootFlow = {}", parsed ? "true" : "false");
+            } else {
+                logger::info("config:   line {}: '{}' is not true or false, keeping the default",
+                             line_number, value);
+            }
         } else {
             logger::info("config:   line {}: unknown setting '{}', ignored", line_number, key);
         }

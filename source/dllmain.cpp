@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "bars.h"
+#include "bootflow.h"
 #include "config.h"
 #include "dump.h"
 #include "fov.h"
@@ -508,6 +509,14 @@ DWORD WINAPI worker(LPVOID) {
     logger::info("RDR2.exe base 0x{:016X}, image size {} bytes ({:.1f} MB)", module.base,
                  module.size, static_cast<double>(module.size) / (1024.0 * 1024.0));
 
+    // Skipping the startup screens, if the ini asks for it.
+    //
+    // One hook on the function that resolves a flow link's target path, and
+    // one substitution. It reads nothing, patches no data, and is out
+    // entirely when the setting is off.
+    bootflow::init(module.base, config::current().skip_intro,
+                   config::current().dump_boot_flow);
+
     if (const std::uintptr_t anchor = scan_until_found(module); anchor != 0) {
         const std::uintptr_t weight = anchor + patterns::letterbox::kWeight;
         g_letterbox_anchor = anchor;
@@ -897,6 +906,7 @@ DWORD WINAPI worker(LPVOID) {
                     }
                 }
             }
+
 
             // Cheap, and it settles the question about the intro's side bars.
             bars::verify();
