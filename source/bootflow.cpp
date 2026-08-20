@@ -441,7 +441,43 @@ bool looks_like_a_path(const char* text, std::size_t len) {
     return false;
 }
 
+// The whole point of the early thread, now that the target is known.
+//
+// The walk patches too late: the account picker follows its link before second
+// six, and nothing can be asked of the game until Arxan finishes at around five.
+// The last run wrote the right bytes at 13:24:23 into a link that had been
+// followed at 13:24:22.
+//
+// Reading memory needs no decrypted code, so this thread can be there first.
+// What it could not do before was find anything in time -- because it was
+// enumerating every path in the heap and logging each one. Looking for one
+// known 42-byte string is a different job entirely.
+void hunt_and_patch(std::uintptr_t from, std::size_t length) {
+    if (!g_skip_intro.load(std::memory_order_relaxed) || g_patched.load() > 0) {
+        return;
+    }
+    const std::size_t needle = std::strlen(kFromPath);
+    __try {
+        const char* data = reinterpret_cast<const char*>(from);
+        for (std::size_t i = 0; i + needle < length; ++i) {
+            if (data[i] != kFromPath[0] || std::memcmp(data + i, kFromPath, needle) != 0) {
+                continue;
+            }
+            char* target = const_cast<char*>(data + i);
+            std::memcpy(target, kToPath, sizeof(kToPath) - 1);
+            std::memset(target + sizeof(kToPath) - 1, 0, needle - (sizeof(kToPath) - 1));
+            g_patched.fetch_add(1);
+            logger::info("intro: patched at 0x{:012X} -- \"{}\" is now \"{}\"", from + i,
+                         kFromPath, kToPath);
+            return;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+}
+
 std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
+    hunt_and_patch(from, length);
     __try {
         const char* data = reinterpret_cast<const char*>(from);
         for (std::size_t i = 0; i + 8 < length; ++i) {
