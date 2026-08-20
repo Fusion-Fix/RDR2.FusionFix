@@ -308,7 +308,18 @@ constexpr const char* kCandidates[] = {
 // This target is 50 characters against 14, so it does not fit where the
 // original sits. It does not have to: what the flow follows is a pointer, and a
 // pointer can be aimed at a string of ours.
-constexpr char kToPath[] = "^.^.profile_flow_activity_sentinel.wait_for_profile";
+// The target, chosen to fit rather than to match the mod.
+//
+// The mistake was insisting on the stinger's own link, "^.legal_screen", which
+// is 14 characters and leaves room for nothing useful. The account picker's
+// link to the stinger is 42, and it is the one all three of its outcomes take,
+// so redirecting it skips the video and the legal screen in one go.
+//
+// And the destination does not have to name wait_for_profile. Pointing at the
+// sentinel that contains it is 34 characters and gets there anyway, because a
+// StateActivitySentinel is a container: entering it enters its child. That is
+// what turns "does not fit" into eight bytes to spare.
+constexpr char kToPath[] = "^.^.profile_flow_activity_sentinel";
 char g_replacement[sizeof(kToPath)] = {};
 
 std::atomic<bool> g_skip_intro{false};
@@ -953,53 +964,36 @@ void dump_flow() {
         std::uintptr_t node = 0;
         read(nodes - 8 + 8, &node, sizeof(node));
         if (node != 0) {
-            // 64 MB, and both spellings.
+            // Written where it stands.
             //
-            // Two megabytes was far too tight: our own earlier log has these two
-            // 46 MB apart --
-            //
-            //   0x01979E064720  "^.^.legal_screen_activity_sentinel.stinger"
-            //   0x0197A0C810C0  "^.legal_screen"
-            //
-            // -- so the flow's strings are scattered across allocations rather
-            // than gathered. Both are worth having: the first skips the video
-            // and the legal screen together, the second skips only the legal
-            // screen, which is the smaller change and the one the original file
-            // says the stinger follows.
-            static const char* const kTargets[] = {
-                "^.^.legal_screen_activity_sentinel.stinger",
-                "^.legal_screen",
-            };
+            // There is no pointer to redirect -- the search for one found none
+            // anywhere near the node, and that fits what the file is: RBF keeps
+            // its strings inline, so the structure reads them in place. Which is
+            // also why the very first attempt worked at all, loop and all.
             constexpr std::ptrdiff_t kWindow = 64 * 1024 * 1024;
             const std::uintptr_t from = node > kWindow ? node - kWindow : 0;
-            for (const char* target : kTargets) {
-                const std::size_t needle = std::strlen(target);
-                for (std::uintptr_t at = from; at < node + kWindow; ++at) {
-                    char buffer[64]{};
-                    if (!read(at, buffer, needle) || std::memcmp(buffer, target, needle) != 0) {
-                        continue;
-                    }
-                    // Whole word only: "^.legal_screen" must not match inside
-                    // "^.legal_screen_activity_sentinel...".
-                    char after = 0;
-                    read(at + needle, &after, 1);
-                    if (after >= 32 && after < 127) {
-                        continue;
-                    }
-                    logger::info("intro: \"{}\" at 0x{:012X}, {:+} from a node", target, at,
+            const std::size_t needle = std::strlen(kFromPath);
+            for (std::uintptr_t at = from; at < node + kWindow; ++at) {
+                char buffer[64]{};
+                if (!read(at, buffer, needle) || std::memcmp(buffer, kFromPath, needle) != 0) {
+                    continue;
+                }
+                __try {
+                    char* target = reinterpret_cast<char*>(at);
+                    std::memcpy(target, kToPath, sizeof(kToPath) - 1);
+                    std::memset(target + sizeof(kToPath) - 1, 0, needle - (sizeof(kToPath) - 1));
+                    logger::info("intro: 0x{:012X} ({:+} from a node): \"{}\" -> \"{}\"", at,
                                  static_cast<std::ptrdiff_t>(at) -
-                                     static_cast<std::ptrdiff_t>(node));
-                    const int n = redirect_pointers(at, node);
-                    logger::info("intro: {} pointer(s) now point at \"{}\"", n, kToPath);
-                    if (n > 0) {
-                        g_patched.fetch_add(1);
-                    }
-                    break;
+                                     static_cast<std::ptrdiff_t>(node),
+                                 kFromPath, kToPath);
+                    g_patched.fetch_add(1);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                    logger::info("intro: the write at 0x{:012X} faulted", at);
                 }
-                if (g_patched.load() > 0) {
-                    break;
-                }
-                logger::info("intro: \"{}\" not within 64 MB of a node", target);
+                break;
+            }
+            if (g_patched.load() == 0) {
+                logger::info("intro: \"{}\" not within 64 MB of a node", kFromPath);
             }
         }
     }
