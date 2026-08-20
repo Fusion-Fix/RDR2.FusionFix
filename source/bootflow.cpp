@@ -171,6 +171,35 @@ struct Candidate {
     std::size_t size;
 };
 
+// What has already been read, so a round only pays for what is new.
+//
+// Every round rescanned the whole heap, including the 700 MB that held nothing
+// the first two times. By the time the heap reached 2.4 GB a round took longer
+// than the boot, and the run that mattered got to round 11 instead of 18. The
+// flow data appears in regions that did not exist before, so the new ones are
+// exactly the ones worth reading.
+struct Done {
+    std::uintptr_t base;
+    std::size_t size;
+};
+Done g_done[512]{};
+int g_done_count = 0;
+
+bool already_read(std::uintptr_t base, std::size_t size) {
+    for (int i = 0; i < g_done_count; ++i) {
+        if (g_done[i].base == base && g_done[i].size == size) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void mark_read(std::uintptr_t base, std::size_t size) {
+    if (g_done_count < 512) {
+        g_done[g_done_count++] = {base, size};
+    }
+}
+
 Candidate g_candidates[512]{};
 int g_candidate_count = 0;
 std::atomic<int> g_next_candidate{0};
@@ -192,8 +221,10 @@ void collect_candidates() {
         const auto base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
         if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
             (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 1024u * 1024) {
-            g_candidates[g_candidate_count++] = {base, mbi.RegionSize};
-            total += mbi.RegionSize;
+            if (!already_read(base, mbi.RegionSize)) {
+                g_candidates[g_candidate_count++] = {base, mbi.RegionSize};
+                total += mbi.RegionSize;
+            }
         }
         at = base + mbi.RegionSize;
     }
@@ -202,8 +233,9 @@ void collect_candidates() {
     const ULONGLONG now = GetTickCount64();
     if (++round == 1 || now >= next_line) {
         next_line = now + 1000;
-        logger::info("early: round {}, {} region(s), {:.0f} MB", round, g_candidate_count,
-                     static_cast<double>(total) / (1024.0 * 1024.0));
+        logger::info("early: round {}, {} new region(s), {:.0f} MB ({} read so far)", round,
+                     g_candidate_count, static_cast<double>(total) / (1024.0 * 1024.0),
+                     g_done_count);
     }
 }
 
@@ -888,6 +920,7 @@ DWORD WINAPI early_thread(LPVOID) {
             continue;
         }
         const Candidate region = g_candidates[index];
+        mark_read(region.base, region.size);
         std::size_t at = 0;
         while (at < region.size) {
             constexpr std::size_t kSlice = 8u * 1024 * 1024;
