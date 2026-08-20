@@ -269,3 +269,36 @@ better poll but a different footing, and there are only three honest options:
 
 The measurement that would decide between 1 and 2 has not been made, and making
 it means more startups.
+
+## The link can be redirected. Redirecting it is not enough.
+
+The runtime route reached its end, and it reached it with the mechanism working
+rather than failing, which is worth stating precisely.
+
+What works, measured:
+
+- The stinger's `to_legal` target is the string `^.legal_screen`, found in the
+  game's own spelling by scanning the heap in rounds on four threads -- no game
+  function called, so Arxan's decryption schedule does not apply.
+- Exactly one pointer holds its address, and redirecting that pointer to a
+  string of ours succeeds, in time, without a crash.
+
+What does not work is any target we can name:
+
+| Target | Result |
+|---|---|
+| `^.stinger` (what the .ymt mods write) | the legal screen never appears, and the intro video loops forever |
+| `^.^.profile_flow_activity_sentinel.wait_for_profile` (where the legal screen goes) | black screen with only the game's cursor |
+
+The first is a link pointing at its own state, so the loop is arithmetic rather
+than a bug. The .ymt mods can write it because they replace the entire flow, and
+whatever ends the stinger in their version lives in the parts of the file we are
+not reproducing. The second arrives at the profile flow before the boot has done
+what that state expects.
+
+So the lever is real and the correct setting for it is not known. Finding it
+means understanding what the sentinel needs in order to complete -- the rest of
+the flow graph, not one more string. That is a project, not a step.
+
+The option ships disarmed: it reports the address and writes nothing, so turning
+it on cannot break a startup.

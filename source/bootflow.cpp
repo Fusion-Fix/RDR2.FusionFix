@@ -319,7 +319,21 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
             std::memcpy(text, data + i, len);
             // The target, if this is it.
             if (len == sizeof(kFromPath) - 1 && std::memcmp(text, kFromPath, len) == 0) {
-                if (g_skip_intro.load(std::memory_order_relaxed) && g_patched.load() == 0) {
+                // Disarmed, deliberately.
+                //
+                // The mechanism is proven: the string is found in time, the
+                // pointer to it is found, and redirecting it works without a
+                // crash. Both plausible targets break the boot, though --
+                // "^.stinger" loops the intro video forever, and the legal
+                // screen's own next target leaves a black screen with only the
+                // cursor. A single link cannot stand in for a whole replaced
+                // flow, and guessing further costs startups.
+                //
+                // So the option reports and does not write. Turning it on can
+                // no longer break anything.
+                constexpr bool kArmed = false;
+                if (kArmed && g_skip_intro.load(std::memory_order_relaxed) &&
+                    g_patched.load() == 0) {
                     logger::info("intro: \"{}\" at 0x{:012X} -- redirecting what points at it",
                                  kFromPath, from + i);
                     const int n = redirect_pointers(from + i);
@@ -327,9 +341,10 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
                     if (n > 0) {
                         g_patched.fetch_add(1);
                     }
-                } else if (!g_skip_intro.load(std::memory_order_relaxed)) {
-                    logger::info("intro: found \"{}\" at 0x{:012X} (SkipIntro is off)", kFromPath,
-                                 from + i);
+                } else {
+                    logger::info("intro: found \"{}\" at 0x{:012X} -- not writing, see the note"
+                                 " in bootflow.cpp",
+                                 kFromPath, from + i);
                 }
             }
 
