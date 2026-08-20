@@ -214,23 +214,58 @@ void collect_candidates() {
 // mods make. Fourteen characters against nine, so the replacement fits where
 // the original sits and the rest is padded with nulls.
 constexpr char kFromPath[] = "^.legal_screen";
-constexpr char kToPath[] = "^.stinger";
+
+// Where the legal screen itself goes, which is where the stinger should go if
+// the screen is to be skipped rather than looped.
+//
+// "^.stinger" was the first attempt and it worked in the sense that the legal
+// screen never appeared -- and then the intro video played forever, because a
+// link pointing at its own state is a loop. The .ymt mods can afford that
+// because they replace the whole flow; we cannot.
+//
+// This target is 50 characters against 14, so it does not fit where the
+// original sits. It does not have to: what the flow follows is a pointer, and a
+// pointer can be aimed at a string of ours.
+constexpr char kToPath[] = "^.^.profile_flow_activity_sentinel.wait_for_profile";
+char g_replacement[sizeof(kToPath)] = {};
 
 std::atomic<bool> g_skip_intro{false};
 std::atomic<int> g_patched{0};
 
-// The write itself: nine bytes and five nulls, into memory the game already
-// keeps writable. No VirtualProtect, no code touched, nothing that a running
-// state machine is in the middle of.
-bool overwrite_path(std::uintptr_t at) {
-    __try {
-        char* target = reinterpret_cast<char*>(at);
-        std::memcpy(target, kToPath, sizeof(kToPath) - 1);
-        std::memset(target + sizeof(kToPath) - 1, 0, sizeof(kFromPath) - sizeof(kToPath) + 1);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+// Redirect whatever points at the old string to a string of ours.
+//
+// Overwriting in place is out: the replacement is longer than the original.
+// Pointers are not, so the fix is to find the eight bytes that hold the address
+// of "^.legal_screen" and put ours there instead. Our copy lives in the
+// plugin's own memory and outlives everything the game does with it.
+int redirect_pointers(std::uintptr_t string_at) {
+    std::memcpy(g_replacement, kToPath, sizeof(kToPath));
+    const auto ours = reinterpret_cast<std::uintptr_t>(&g_replacement[0]);
+
+    char needle[sizeof(std::uintptr_t)];
+    std::memcpy(needle, &string_at, sizeof(needle));
+
+    int redirected = 0;
+    for (int i = 0; i < g_candidate_count && redirected < 4; ++i) {
+        const Candidate region = g_candidates[i];
+        __try {
+            const char* data = reinterpret_cast<const char*>(region.base);
+            for (std::size_t off = 0; off + sizeof(needle) <= region.size; off += 8) {
+                if (std::memcmp(data + off, needle, sizeof(needle)) != 0) {
+                    continue;
+                }
+                *reinterpret_cast<std::uintptr_t*>(region.base + off) = ours;
+                logger::info("intro: pointer at 0x{:012X} now points at our own copy",
+                             region.base + off);
+                if (++redirected >= 4) {
+                    break;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            continue;
+        }
     }
+    return redirected;
 }
 
 // A path has names in it, not an alphabet.
@@ -284,14 +319,15 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
             std::memcpy(text, data + i, len);
             // The target, if this is it.
             if (len == sizeof(kFromPath) - 1 && std::memcmp(text, kFromPath, len) == 0) {
-                if (g_skip_intro.load(std::memory_order_relaxed)) {
-                    const bool ok = overwrite_path(from + i);
-                    logger::info("intro: \"{}\" at 0x{:012X} -> \"{}\"{}", kFromPath, from + i,
-                                 kToPath, ok ? "" : "  (the write failed)");
-                    if (ok) {
+                if (g_skip_intro.load(std::memory_order_relaxed) && g_patched.load() == 0) {
+                    logger::info("intro: \"{}\" at 0x{:012X} -- redirecting what points at it",
+                                 kFromPath, from + i);
+                    const int n = redirect_pointers(from + i);
+                    logger::info("intro: {} pointer(s) redirected to \"{}\"", n, kToPath);
+                    if (n > 0) {
                         g_patched.fetch_add(1);
                     }
-                } else {
+                } else if (!g_skip_intro.load(std::memory_order_relaxed)) {
                     logger::info("intro: found \"{}\" at 0x{:012X} (SkipIntro is off)", kFromPath,
                                  from + i);
                 }
