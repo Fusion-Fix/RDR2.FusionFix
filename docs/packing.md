@@ -138,3 +138,27 @@ unpacked code, which would make a MinHook trampoline risky. It does not, at leas
 not in the regions we touch: the first real hook ran without a crash, without
 being silently reverted, and the plugin kept working afterwards. A hardware
 watchpoint on 19 threads was equally undisturbed.
+
+## Why an ASI loader cannot simply load "after the decryption"
+
+There is no such moment to wait for, and the loader could not wait for it anyway.
+
+`VERSION.dll` is in `RDR2.exe`'s static import table, alongside `KERNEL32` and
+`DINPUT8`. Ultimate ASI Loader is therefore mapped by the Windows loader before
+the executable's entry point runs -- at that point Arxan has not executed a
+single instruction, and nothing is decrypted.
+
+Nor is decryption one event. Regions are unpacked as they are first executed, so
+the camera and letterbox code stays unreadable until the game is well into
+startup. A plugin that scans at load time will find nothing no matter how late
+the loader is arranged to run; it has to come back later.
+
+That is what the retry loop in `dllmain.cpp` is for: 60 attempts, 2 s apart, so a
+budget of two minutes. It has never come close to that cap in practice. Any
+mechanism that defers the scan works equally well -- a thread, or a hook on a
+function the game calls constantly.
+
+Mods that patch memory themselves solve it the same way: `RDR2NoBlackBars.asi`,
+the plugin this project started from, imports `CreateThread` and `Sleep`.
+ScriptHook plugins never meet the problem, because the game calls their tick and
+that necessarily happens after startup.
