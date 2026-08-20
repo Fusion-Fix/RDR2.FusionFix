@@ -215,6 +215,21 @@ void collect_candidates() {
 // the original sits and the rest is padded with nulls.
 constexpr char kFromPath[] = "^.legal_screen";
 
+// The three ways the flow spells its way to the legal screen and back.
+//
+// Only the first was ever patched, on the grounds that it matches the .ymt --
+// and it was never checked whether the stinger's link is the one that points at
+// it. If the stinger uses the qualified form instead, every attempt so far has
+// been rewiring a reference belonging to something else, which would explain
+// both failures without anything being wrong with the approach.
+//
+// So: count the pointers to each, and write nothing.
+constexpr const char* kCandidates[] = {
+    "^.legal_screen",
+    "^.^.legal_screen_activity_sentinel.legal_screen",
+    "^.^.legal_screen_activity_sentinel.stinger",
+};
+
 // Where the legal screen itself goes, which is where the stinger should go if
 // the screen is to be skipped rather than looped.
 //
@@ -238,6 +253,32 @@ std::atomic<int> g_patched{0};
 // Pointers are not, so the fix is to find the eight bytes that hold the address
 // of "^.legal_screen" and put ours there instead. Our copy lives in the
 // plugin's own memory and outlives everything the game does with it.
+// How many pointers hold this address, and where they are.
+int count_pointers(std::uintptr_t string_at, const char* label) {
+    char needle[sizeof(std::uintptr_t)];
+    std::memcpy(needle, &string_at, sizeof(needle));
+
+    int found = 0;
+    for (int i = 0; i < g_candidate_count; ++i) {
+        const Candidate region = g_candidates[i];
+        __try {
+            const char* data = reinterpret_cast<const char*>(region.base);
+            for (std::size_t off = 0; off + sizeof(needle) <= region.size; off += 8) {
+                if (std::memcmp(data + off, needle, sizeof(needle)) == 0) {
+                    if (found < 8) {
+                        logger::info("intro:     pointer at 0x{:012X}", region.base + off);
+                    }
+                    ++found;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            continue;
+        }
+    }
+    logger::info("intro:   \"{}\" at 0x{:012X}: {} pointer(s)", label, string_at, found);
+    return found;
+}
+
 int redirect_pointers(std::uintptr_t string_at) {
     std::memcpy(g_replacement, kToPath, sizeof(kToPath));
     const auto ours = reinterpret_cast<std::uintptr_t>(&g_replacement[0]);
@@ -317,6 +358,19 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
             }
             char text[96]{};
             std::memcpy(text, data + i, len);
+            // Any of the three, once each.
+            for (const char* candidate : kCandidates) {
+                const std::size_t clen = std::strlen(candidate);
+                if (len != clen || std::memcmp(text, candidate, clen) != 0) {
+                    continue;
+                }
+                static std::atomic<int> counted{0};
+                if (counted.fetch_add(1) < 3) {
+                    logger::info("intro: who points at \"{}\"?", candidate);
+                    count_pointers(from + i, candidate);
+                }
+            }
+
             // The target, if this is it.
             if (len == sizeof(kFromPath) - 1 && std::memcmp(text, kFromPath, len) == 0) {
                 // Disarmed, deliberately.
