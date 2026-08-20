@@ -287,16 +287,21 @@ What does not work is any target we can name:
 
 | Target | Result |
 |---|---|
-| `^.stinger` (what the .ymt mods write) | the legal screen never appears, and the intro video loops forever |
+| `^.stinger` (what the .ymt mods write) | the intro video loops forever, and nothing is learned about the legal screen |
 | `^.^.profile_flow_activity_sentinel.wait_for_profile` (where the legal screen goes) | black screen with only the game's cursor |
 
-The first is a link pointing at its own state, so the loop is arithmetic rather
-than a bug. The .ymt mods can write it because they replace the entire flow, and
+The first row said "the legal screen never appears" until rschi pointed out that
+it cannot have: the legal screen comes *after* the intro video, and the loop
+means the boot never got that far. The observation is silent on the question it
+was supposed to answer, and reading it as a partial success was wrong. All that
+run established is that a link pointing at its own state loops, which is
+arithmetic rather than a bug. The .ymt mods can write it because they replace the entire flow, and
 whatever ends the stinger in their version lives in the parts of the file we are
 not reproducing. The second arrives at the profile flow before the boot has done
 what that state expects.
 
-So the lever is real and the correct setting for it is not known. Finding it
+So the lever is real, the correct setting for it is not known, and one of the
+two experiments produced no evidence at all rather than negative evidence. Finding it
 means understanding what the sentinel needs in order to complete -- the rest of
 the flow graph, not one more string. That is a project, not a step.
 
