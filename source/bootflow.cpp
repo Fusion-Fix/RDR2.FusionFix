@@ -355,7 +355,9 @@ int count_pointers(std::uintptr_t string_at, const char* label) {
     return found;
 }
 
-int redirect_pointers(std::uintptr_t string_at, std::uintptr_t near) {
+// "near" is a macro from windows.h -- it expands to nothing and leaves the
+// comparison below with no left-hand side. Hence "anchor".
+int redirect_pointers(std::uintptr_t string_at, std::uintptr_t anchor) {
     // Look where the pointer would be, not where the early scan left off.
     //
     // The first version walked g_candidates -- the heap scan's region list --
@@ -373,8 +375,8 @@ int redirect_pointers(std::uintptr_t string_at, std::uintptr_t near) {
     std::memcpy(needle, &string_at, sizeof(needle));
 
     constexpr std::ptrdiff_t kWindow = 16 * 1024 * 1024;
-    const std::uintptr_t from = near > kWindow ? near - kWindow : 0;
-    const std::uintptr_t to = near + kWindow;
+    const std::uintptr_t from = anchor > kWindow ? anchor - kWindow : 0;
+    const std::uintptr_t to = anchor + kWindow;
 
     int redirected = 0;
     __try {
@@ -384,7 +386,7 @@ int redirect_pointers(std::uintptr_t string_at, std::uintptr_t near) {
             }
             *reinterpret_cast<std::uintptr_t*>(at) = ours;
             logger::info("intro: pointer at 0x{:012X} ({:+} from the node) now points at our copy",
-                         at, static_cast<std::ptrdiff_t>(at) - static_cast<std::ptrdiff_t>(near));
+                         at, static_cast<std::ptrdiff_t>(at) - static_cast<std::ptrdiff_t>(anchor));
             if (++redirected >= 8) {
                 break;
             }
