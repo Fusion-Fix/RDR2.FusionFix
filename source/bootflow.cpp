@@ -197,8 +197,14 @@ void collect_candidates() {
         }
         at = base + mbi.RegionSize;
     }
-    logger::info("early: {} region(s), {:.0f} MB, four threads", g_candidate_count,
-                 static_cast<double>(total) / (1024.0 * 1024.0));
+    static int round = 0;
+    static ULONGLONG next_line = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (++round == 1 || now >= next_line) {
+        next_line = now + 1000;
+        logger::info("early: round {}, {} region(s), {:.0f} MB", round, g_candidate_count,
+                     static_cast<double>(total) / (1024.0 * 1024.0));
+    }
 }
 
 std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
@@ -668,10 +674,30 @@ void dump_flow() {
 }
 
 DWORD WINAPI early_thread(LPVOID) {
+    // Rounds, not one pass.
+    //
+    // The first version scanned at load and finished in 0.42 s -- 700 MB across
+    // two regions at about 1.6 GB/s, so speed was never the problem. It found
+    // nothing because at that moment the flow is not parsed and the other 365
+    // regions do not exist yet. Throughput that good can simply be spent again:
+    // collect, scan, repeat, while the boot builds the heap underneath.
+    const ULONGLONG deadline = GetTickCount64() + 40000;
     for (;;) {
+        if (GetTickCount64() > deadline || g_paths_seen > 0) {
+            break;
+        }
         const int index = g_next_candidate.fetch_add(1);
         if (index >= g_candidate_count) {
-            break;
+            // Out of work: one thread starts the next round, the rest wait.
+            EnterCriticalSection(&g_seen_lock);
+            if (g_next_candidate.load() >= g_candidate_count) {
+                g_candidate_count = 0;
+                collect_candidates();
+                g_next_candidate.store(0);
+            }
+            LeaveCriticalSection(&g_seen_lock);
+            Sleep(30);
+            continue;
         }
         const Candidate region = g_candidates[index];
         std::size_t at = 0;
@@ -683,7 +709,7 @@ DWORD WINAPI early_thread(LPVOID) {
         }
     }
     if (g_threads_done.fetch_add(1) == 3) {
-        logger::info("early: all four threads done, {} path(s)", g_paths_seen);
+        logger::info("early: threads finished, {} path(s)", g_paths_seen);
     }
     return 0;
 }
