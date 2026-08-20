@@ -327,6 +327,60 @@ void dump_flow() {
             }
             logger::info("bootflow:    {} target string(s) in the window", hits);
 
+            // Which region do the flow's strings live in?
+            //
+            // This is the one thing missing before the paths can be found
+            // early. Reading memory needs no decrypted code, so the stinger's
+            // link is readable while it is on screen -- but a blind search runs
+            // at 50-80 MB/s against 2.7 GB of heap and never arrives. If the
+            // strings sit in a region with a recognisable size and protection,
+            // an early pass can look only at regions like it.
+            if (anchor_found != 0) {
+                MEMORY_BASIC_INFORMATION mbi{};
+                if (VirtualQuery(reinterpret_cast<LPCVOID>(anchor_found), &mbi, sizeof(mbi)) != 0) {
+                    logger::info("bootflow: 8p. the strings live in region 0x{:012X}, {} KB,"
+                                 " state {:#X}, type {:#X}, protect {:#X}",
+                                 reinterpret_cast<std::uintptr_t>(mbi.BaseAddress),
+                                 mbi.RegionSize / 1024, mbi.State, mbi.Type, mbi.Protect);
+                    logger::info("bootflow:     allocation base 0x{:012X}, the anchor sits {} KB in",
+                                 reinterpret_cast<std::uintptr_t>(mbi.AllocationBase),
+                                 (anchor_found - reinterpret_cast<std::uintptr_t>(mbi.BaseAddress)) /
+                                     1024);
+                }
+
+                // And for comparison, so the profile can be told from the rest:
+                // how much of the heap looks like that region.
+                std::size_t alike = 0;
+                std::size_t alike_bytes = 0;
+                std::size_t all = 0;
+                std::size_t all_bytes = 0;
+                SYSTEM_INFO si{};
+                GetSystemInfo(&si);
+                auto at = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
+                const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
+                while (at < limit) {
+                    MEMORY_BASIC_INFORMATION other{};
+                    if (VirtualQuery(reinterpret_cast<LPCVOID>(at), &other, sizeof(other)) == 0 ||
+                        other.RegionSize == 0) {
+                        break;
+                    }
+                    if (other.State == MEM_COMMIT && other.Type == MEM_PRIVATE &&
+                        (other.Protect & PAGE_READWRITE) != 0) {
+                        ++all;
+                        all_bytes += other.RegionSize;
+                        if (other.RegionSize == mbi.RegionSize) {
+                            ++alike;
+                            alike_bytes += other.RegionSize;
+                        }
+                    }
+                    at = reinterpret_cast<std::uintptr_t>(other.BaseAddress) + other.RegionSize;
+                }
+                logger::info("bootflow:     {} of {} writable private regions are exactly that"
+                             " size: {:.1f} MB of {:.1f} MB",
+                             alike, all, static_cast<double>(alike_bytes) / (1024.0 * 1024.0),
+                             static_cast<double>(all_bytes) / (1024.0 * 1024.0));
+            }
+
             // Every link path that is resident, not the ones I can guess.
             //
             // The area around the anchor is ordinary heap in 0x40 blocks with
