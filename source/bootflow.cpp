@@ -207,6 +207,39 @@ void collect_candidates() {
     }
 }
 
+// A path has names in it, not an alphabet.
+//
+// The first round found two "paths" and both were character tables --
+// "^._.`.a.b.c.d..." and "^.^/^0^1^2...". They pass a length test and nothing
+// else, and because the loop stopped at the first hit they also ended the scan
+// in the middle of the window that matters.
+//
+// A real target looks like "^.^.profile_flow_activity_sentinel.wait_for_profile":
+// any number of "^." steps, then segments of name characters separated by dots.
+// Requiring one segment of four or more is enough to throw the tables out.
+bool looks_like_a_path(const char* text, std::size_t len) {
+    std::size_t i = 0;
+    while (i + 1 < len && text[i] == '^' && text[i + 1] == '.') {
+        i += 2;
+    }
+    std::size_t run = 0;
+    for (; i < len; ++i) {
+        const char c = text[i];
+        const bool name = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                          (c >= '0' && c <= '9') || c == '_';
+        if (name) {
+            if (++run >= 4) {
+                return true;
+            }
+        } else if (c == '.') {
+            run = 0;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
 std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
     __try {
         const char* data = reinterpret_cast<const char*>(from);
@@ -218,7 +251,7 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
             while (len < 95 && i + len < length && data[i + len] >= 32 && data[i + len] < 127) {
                 ++len;
             }
-            if (len < 8) {
+            if (len < 8 || !looks_like_a_path(data + i, len)) {
                 continue;
             }
             char text[96]{};
@@ -683,7 +716,7 @@ DWORD WINAPI early_thread(LPVOID) {
     // collect, scan, repeat, while the boot builds the heap underneath.
     const ULONGLONG deadline = GetTickCount64() + 40000;
     for (;;) {
-        if (GetTickCount64() > deadline || g_paths_seen > 0) {
+        if (GetTickCount64() > deadline) {
             break;
         }
         const int index = g_next_candidate.fetch_add(1);
