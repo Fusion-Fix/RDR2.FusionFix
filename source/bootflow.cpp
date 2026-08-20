@@ -155,50 +155,35 @@ std::uint32_t quick_hash(const char* text, std::size_t len) {
     return h;
 }
 
-// Knock on each big region instead of searching them.
+// Four threads over every candidate region, from the moment we load.
 //
-// The largest-region heuristic picked the wrong one: the strings sit in a
-// 621 MB region while a 692 MB one exists beside it. But they sit at its very
-// start -- the known path was 944 bytes in -- so a region identifies itself
-// from its first pages. Reading 64 KB of each candidate costs nothing, and only
-// the one that answers gets read properly.
-struct Found {
+// The knocking idea is dead. It assumed the flow paths sit at the start of
+// their region, which came from a single observation and does not hold: in the
+// last run a path sat below the base of the region the anchor was in. So the
+// regions have to be read properly, and there are 367 of them over 1 MB.
+//
+// Single-threaded that is minutes and the stinger lasts seconds. But the 50-80
+// MB/s measured earlier is page-fault bound rather than compute bound, and that
+// is exactly what parallelises. Four threads share the regions out between them,
+// and since nothing here calls the game, none of it waits for Arxan.
+struct Candidate {
     std::uintptr_t base;
     std::size_t size;
 };
 
-bool region_has_paths(std::uintptr_t base) {
-    __try {
-        const char* data = reinterpret_cast<const char*>(base);
-        for (std::size_t i = 0; i + 16 < 64 * 1024; ++i) {
-            if (data[i] != '^' || data[i + 1] != '.') {
-                continue;
-            }
-            // The same bar the scan sets, or the probe latches onto a region
-            // that has no paths in it: the last run stopped on a 2 MB region
-            // whose only qualification was the two characters.
-            std::size_t len = 0;
-            while (len < 40 && data[i + len] >= 32 && data[i + len] < 127) {
-                ++len;
-            }
-            if (len >= 8) {
-                return true;
-            }
-        }
-        return false;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
+Candidate g_candidates[512]{};
+int g_candidate_count = 0;
+std::atomic<int> g_next_candidate{0};
+std::atomic<int> g_threads_done{0};
+CRITICAL_SECTION g_seen_lock;
 
-bool find_heap() {
+void collect_candidates() {
     SYSTEM_INFO si{};
     GetSystemInfo(&si);
     auto at = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
     const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
-    int probed = 0;
-    std::size_t biggest = 0;
-    while (at < limit) {
+    std::size_t total = 0;
+    while (at < limit && g_candidate_count < 512) {
         MEMORY_BASIC_INFORMATION mbi{};
         if (VirtualQuery(reinterpret_cast<LPCVOID>(at), &mbi, sizeof(mbi)) == 0 ||
             mbi.RegionSize == 0) {
@@ -206,48 +191,14 @@ bool find_heap() {
         }
         const auto base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
         if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
-            (mbi.Protect & PAGE_READWRITE) != 0) {
-            if (mbi.RegionSize > biggest) {
-                biggest = mbi.RegionSize;
-            }
-        }
-        if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
-            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 1024u * 1024 &&
-            !rejected(base)) {
-            ++probed;
-            if (region_has_paths(base)) {
-                g_heap_base = base;
-                g_heap_size = mbi.RegionSize;
-                logger::info("early: region 0x{:012X} ({} MB) answers on its first pages,"
-                             " after {} probe(s)",
-                             base, mbi.RegionSize / (1024 * 1024), probed);
-                return true;
-            }
+            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 1024u * 1024) {
+            g_candidates[g_candidate_count++] = {base, mbi.RegionSize};
+            total += mbi.RegionSize;
         }
         at = base + mbi.RegionSize;
     }
-
-    // Say why it failed, once, instead of returning a silent false.
-    //
-    // The last run produced no "early:" line at all, which could mean the pass
-    // never ran, the regions were never visited, or the probe read nothing --
-    // and there was no way to tell them apart. That is the same blindness that
-    // cost three sessions earlier this week, so it gets a line.
-    // Report as it goes, not once.
-    //
-    // The first version said its piece and then went quiet, which hid the
-    // useful part: at load time only one region over 64 MB exists and it is the
-    // wrong one -- the region the strings end up in is still small, or not there
-    // at all. The threshold is 1 MB now, and this says so every couple of
-    // seconds so the growth is visible instead of inferred.
-    static ULONGLONG next_report = 0;
-    const ULONGLONG now = GetTickCount64();
-    if (now >= next_report) {
-        next_report = now + 2000;
-        logger::info("early: no region answered yet. {} candidate(s) over 1 MB, largest {} MB",
-                     probed, biggest / (1024 * 1024));
-    }
-    return false;
+    logger::info("early: {} region(s), {:.0f} MB, four threads", g_candidate_count,
+                 static_cast<double>(total) / (1024.0 * 1024.0));
 }
 
 std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
@@ -266,9 +217,15 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
             }
             char text[96]{};
             std::memcpy(text, data + i, len);
-            if (!already_seen(quick_hash(text, len))) {
-                logger::info("early: 0x{:012X}  \"{}\"", from + i, text);
+            const std::uint32_t h = quick_hash(text, len);
+            EnterCriticalSection(&g_seen_lock);
+            const bool fresh = !already_seen(h);
+            if (fresh) {
                 ++g_paths_seen;
+            }
+            LeaveCriticalSection(&g_seen_lock);
+            if (fresh) {
+                logger::info("early: 0x{:012X}  \"{}\"", from + i, text);
             }
             i += len;
         }
@@ -710,63 +667,28 @@ void dump_flow() {
     logger::info("bootflow: --- done ---");
 }
 
-void early_tick() {
-    if (!g_enabled.load(std::memory_order_relaxed)) {
-        return;
-    }
-    static int ticks = 0;
-    if (++ticks == 1) {
-        logger::info("early: the heap pass is running");
-    }
-    if (g_heap_base == 0 && !find_heap()) {
-        return;  // nothing carrying paths yet; ask again next tick
-    }
-    if (g_heap_at >= g_heap_size) {
-        return;
-    }
-    constexpr std::size_t kSlice = 8u * 1024 * 1024;
-    const std::size_t length =
-        (g_heap_size - g_heap_at) < kSlice ? (g_heap_size - g_heap_at) : kSlice;
-    g_heap_at += scan_slice(g_heap_base + g_heap_at, length);
-    if (g_heap_at >= g_heap_size) {
-        if (g_paths_seen == 0) {
-            // Wrong region: note it and carry on, rather than treating the
-            // first one that answered as the answer.
-            logger::info("early: 0x{:012X} held no paths after all -- moving on", g_heap_base);
-            if (g_rejected_count < 32) {
-                g_rejected[g_rejected_count++] = g_heap_base;
-            }
-            g_heap_base = 0;
-            g_heap_size = 0;
-            g_heap_at = 0;
-        } else {
-            logger::info("early: heap pass done, {} path(s)", g_paths_seen);
-        }
-    }
-}
-
-}  // namespace
-
 DWORD WINAPI early_thread(LPVOID) {
-    // Its own thread, because the worker loop is too late by construction.
-    //
-    // bootflow::tick() runs inside the loop that only starts once the letterbox
-    // signature has been found, and that waits for Arxan -- seconds. So the
-    // "early" pass was never early: it began after the window it was built to
-    // catch had closed. That is why the last run produced no line at all.
-    //
-    // Nothing here calls the game, so none of that applies. It can run from the
-    // moment the plugin loads.
-    const ULONGLONG stop = GetTickCount64() + 60000;
-    while (GetTickCount64() < stop) {
-        early_tick();
-        if (g_heap_base != 0 && g_heap_at >= g_heap_size) {
+    for (;;) {
+        const int index = g_next_candidate.fetch_add(1);
+        if (index >= g_candidate_count) {
             break;
         }
-        Sleep(20);
+        const Candidate region = g_candidates[index];
+        std::size_t at = 0;
+        while (at < region.size) {
+            constexpr std::size_t kSlice = 8u * 1024 * 1024;
+            const std::size_t length =
+                (region.size - at) < kSlice ? (region.size - at) : kSlice;
+            at += scan_slice(region.base + at, length);
+        }
+    }
+    if (g_threads_done.fetch_add(1) == 3) {
+        logger::info("early: all four threads done, {} path(s)", g_paths_seen);
     }
     return 0;
 }
+
+}  // namespace
 
 void init(std::uintptr_t module_base, bool enabled) {
     g_base = module_base;
@@ -778,8 +700,12 @@ void init(std::uintptr_t module_base, bool enabled) {
         logger::info("bootflow: off (DumpBootFlow is not set)");
         return;
     }
-    if (HANDLE thread = CreateThread(nullptr, 0, &early_thread, nullptr, 0, nullptr)) {
-        CloseHandle(thread);
+    InitializeCriticalSection(&g_seen_lock);
+    collect_candidates();
+    for (int i = 0; i < 4; ++i) {
+        if (HANDLE thread = CreateThread(nullptr, 0, &early_thread, nullptr, 0, nullptr)) {
+            CloseHandle(thread);
+        }
     }
 
     std::uintptr_t global = 0;
