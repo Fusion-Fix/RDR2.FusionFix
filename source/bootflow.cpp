@@ -443,16 +443,17 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
                 }
             }
 
-            const std::uint32_t h = quick_hash(text, len);
+            // Counted, not printed.
+            //
+            // Printing every path fed the scan its own output: the last run's
+            // six "finds" were all our log text, quotes and all. The full list
+            // was worth having once, for the spellings; now only the three
+            // candidates need saying.
             EnterCriticalSection(&g_seen_lock);
-            const bool fresh = !already_seen(h);
-            if (fresh) {
+            if (!already_seen(quick_hash(text, len))) {
                 ++g_paths_seen;
             }
             LeaveCriticalSection(&g_seen_lock);
-            if (fresh) {
-                logger::info("early: 0x{:012X}  \"{}\"", from + i, text);
-            }
             i += len;
         }
         return length;
@@ -901,7 +902,13 @@ DWORD WINAPI early_thread(LPVOID) {
     // nothing because at that moment the flow is not parsed and the other 365
     // regions do not exist yet. Throughput that good can simply be spent again:
     // collect, scan, repeat, while the boot builds the heap underneath.
-    const ULONGLONG deadline = GetTickCount64() + 40000;
+    // Two minutes, because the heap arrives in one lump.
+    //
+    // Round 224 brought 3782 MB of new regions at once and the forty-second
+    // deadline expired in the middle of reading it. The rounds themselves are
+    // cheap now, so the limit is the only thing that was still cutting the pass
+    // short.
+    const ULONGLONG deadline = GetTickCount64() + 120000;
     for (;;) {
         if (GetTickCount64() > deadline) {
             break;
