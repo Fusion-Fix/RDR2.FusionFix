@@ -233,7 +233,24 @@ void collect_candidates() {
     const ULONGLONG now = GetTickCount64();
     if (++round == 1 || now >= next_line) {
         next_line = now + 1000;
-        logger::info("early: round {}, {} new region(s), {:.0f} MB ({} read so far)", round,
+        // Likeliest first.
+    //
+    // When the heap arrives it arrives all at once -- 350 regions and 3.7 GB in
+    // one round -- and reading that in address order spends the session on
+    // memory we have no reason to suspect. Every run so far found the flow
+    // strings in a region between 600 and 640 MB, so regions in that class go
+    // to the front. It is a priority, not a filter: everything still gets read,
+    // just not first.
+    for (int i = 0, front = 0; i < g_candidate_count; ++i) {
+        const std::size_t mb = g_candidates[i].size / (1024 * 1024);
+        if (mb >= 500 && mb <= 800) {
+            const Candidate likely = g_candidates[i];
+            g_candidates[i] = g_candidates[front];
+            g_candidates[front++] = likely;
+        }
+    }
+
+    logger::info("early: round {}, {} new region(s), {:.0f} MB ({} read so far)", round,
                      g_candidate_count, static_cast<double>(total) / (1024.0 * 1024.0),
                      g_done_count);
     }
