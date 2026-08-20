@@ -191,7 +191,7 @@ bool find_heap() {
             }
         }
         if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
-            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 64u * 1024 * 1024) {
+            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 1024u * 1024) {
             ++probed;
             if (region_has_paths(base)) {
                 g_heap_base = base;
@@ -211,10 +211,18 @@ bool find_heap() {
     // never ran, the regions were never visited, or the probe read nothing --
     // and there was no way to tell them apart. That is the same blindness that
     // cost three sessions earlier this week, so it gets a line.
-    static bool reported = false;
-    if (!reported) {
-        reported = true;
-        logger::info("early: no region answered. {} candidate(s) over 64 MB probed, largest {} MB",
+    // Report as it goes, not once.
+    //
+    // The first version said its piece and then went quiet, which hid the
+    // useful part: at load time only one region over 64 MB exists and it is the
+    // wrong one -- the region the strings end up in is still small, or not there
+    // at all. The threshold is 1 MB now, and this says so every couple of
+    // seconds so the growth is visible instead of inferred.
+    static ULONGLONG next_report = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now >= next_report) {
+        next_report = now + 2000;
+        logger::info("early: no region answered yet. {} candidate(s) over 1 MB, largest {} MB",
                      probed, biggest / (1024 * 1024));
     }
     return false;
