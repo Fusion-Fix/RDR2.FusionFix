@@ -122,16 +122,11 @@ file you get `0`.
 SkipIntro = 1
 ```
 
-Both are states in the game's boot UI flow. This points one link past them
-while the game runs, so it boots to the menu. Off by default.
+The Rockstar logo and the legal notice are skipped and the game boots straight
+to the menu. Off by default.
 
-The mods usually recommended for this replace `boot_launcher_flow.ymt` and
-`startup.meta` on disk, which puts files in the game folder and, by their own
-description, disables Red Dead Online. Nothing here modifies a game file.
-
-It is tied to one game build: the function it hooks is found by address, and
-the plugin checks the version and stays out if it does not match.
-[How it was found](docs/research/README.md)
+Only on game version 1.0.1491.50. On any other build the option does nothing.
+[How it works](docs/research/README.md)
 </details>
 
 ## Known limits
