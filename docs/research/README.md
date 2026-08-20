@@ -344,3 +344,57 @@ picker and all three go to the stinger. Redirecting that single string sends the
 boot straight to `wait_for_profile` -- skipping the video and the legal screen
 together, and landing exactly where the legal screen would have sent it, rather
 than somewhere the flow has no reason to expect.
+
+## Solved: hook the path parser
+
+It works. Both screens are gone, `legal_screen` never appears as an activity,
+and the game boots to the menu with no file touched.
+
+**Module `+0x2C7F9A8`** takes a link's target path as a string, splits it on
+`.`, hashes each segment and writes the hashes into the caller's array. Every
+link the flow follows goes through it. Ghidra would not lead there -- three
+routes ended in debug infrastructure and the parser metadata has no
+cross-references -- but a read watchpoint on `^.legal_screen` named it in one
+run, from twelve hits across five instructions.
+
+That changed the shape of the problem rather than the effort. A path arriving as
+an argument can be replaced by a string of ours: no pointer to redirect, no
+fourteen-byte budget, and no race for memory that already exists.
+
+```
+"^.^.legal_screen_activity_sentinel.stinger"
+    -> "^.^.^.profile_flow_activity_sentinel.wait_for_profile"
+```
+
+**Three steps up, not two.** The first attempt used two and produced a black
+screen with a cursor -- a destination that resolves to nothing. The parser's own
+log said why:
+
+```
+feedback_context_switch.boot_screen_host.sign_in_flow_activity_sentinel.
+account_picker_activity_sentinel.account_picker_wrapper
+```
+
+There is a `sign_in_flow_activity_sentinel` in the running flow that
+`boot_launcher_flow.ymt` does not contain. The boot is extended at runtime, so
+paths counted from the extracted file land one level short. That single fact
+also explains several earlier calculations that were made from the file and
+quietly wrong.
+
+### What this cost, and what to keep
+
+Everything below was built, measured and thrown away: suppressing BinkWait,
+detouring Bink's exports, handing out our own function pointers from
+GetProcAddress, hooking ReadFile, NtReadFile and Oodle, scanning the heap on
+four threads with region priorities and a collector thread, redirecting
+pointers, overwriting strings in place, and blanking scene names. Each failed
+for a reason worth knowing, and each reason is above.
+
+The two that generalise:
+
+- **Being early beats being fast.** Every memory-scanning variant lost the same
+  race, and no amount of throughput fixed an ordering problem. The hook wins
+  because the parse happens when the link is followed, not when the file loads.
+- **A diagnostic that cannot report its own progress is not a diagnostic.**
+  Three scans stopped mid-run and the cause was read differently each time,
+  because none of them logged where they had got to.

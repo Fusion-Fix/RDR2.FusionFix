@@ -2,28 +2,29 @@
 
 #include <cstdint>
 
-// Reading the boot UI flow at its own addresses.
+// Skipping the startup logos and the legal screen.
 //
-// The memory scans failed because they searched; this does not. Ghidra gave the
-// chain: a static global holds the flow manager, its map at +0x10 is keyed by
-// the name hash, a flow's state stack comes from vtable[+8], and every state
-// node carries its id hash at +0x08. All of that is walked here by address.
+// Both are states in a rage__fwuiFlowBlock, the UI state machine the game boots
+// through. The mods that skip them replace boot_launcher_flow.ymt on disk,
+// which puts files in the game folder and, by their own description, disables
+// Red Dead Online. This does the same edit at runtime and touches nothing.
 //
-// Read-only. Nothing is patched and nothing is written into the game. The point
-// is to learn where a node keeps its links, which is the one thing still
-// missing before the legal screen could be skipped the way the .ymt mods do.
+// The lever is the function that turns a link's target path into a
+// destination. It takes the path as a string argument -- "^.legal_screen" and
+// friends -- so a hook can simply hand it a different one. No file, no bytes
+// patched into anyone's data, no length limit, and no race: the path is parsed
+// when the link is followed, long after the hook is in place.
+//
+// How that function was found, and the dozen approaches that failed first, are
+// in docs/research/README.md. The short version: Ghidra would not give it up,
+// and a read watchpoint on the path string named it in one run.
 namespace bootflow {
 
-// Resolves the offsets against the module. Does nothing unless enabled.
-void init(std::uintptr_t module_base, bool enabled);
-
-// Called from the worker loop. Polls the game's own "is boot_flow on
-// legal_screen" predicate and dumps the flow once, the first time it says yes.
-void tick();
-
-// Skip the legal screen by redirecting the stinger's to_legal link, which is
-// the single edit the .ymt mods make -- done in memory, so no game file is
-// touched. Must be set before init().
-void set_skip_intro(bool on);
+// Installs the hook. Does nothing unless skipping is on.
+//
+// `log_paths` additionally records every path the flow resolves, which is the
+// only way to see the boot's real structure -- the .ymt in the game files
+// describes a boot with one level fewer than the one that runs.
+void init(std::uintptr_t module_base, bool skip_intro, bool log_paths);
 
 }  // namespace bootflow
