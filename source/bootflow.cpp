@@ -283,6 +283,30 @@ void collect_candidates() {
 // and all three go to the stinger; redirecting that one string skips the video
 // and the legal screen together, landing exactly where the legal screen would
 // have sent us.
+// Take the scenes away instead of redirecting the links.
+//
+// Redirecting needs a destination that fits, and the only link we can reach
+// after parsing has 14 bytes -- room for "^.stinger" and nothing that moves
+// forward. But a state does not have to be skipped to be invisible: both of
+// these are StateUIObjectStreamedSceneHost, and a scene host with no scene has
+// nothing to show.
+//
+// Both names are long, and both are read when the state is entered, which is
+// after the walk has run. The stinger's scene is read when the video starts;
+// the legal screen's when the video ends.
+//
+// The failure mode to watch for is a state that waits forever for a scene that
+// never arrives. That is a hang rather than a crash, and we have survived
+// several already.
+struct Rewrite {
+    const char* from;
+    const char* to;
+};
+constexpr Rewrite kScenes[] = {
+    {"boot_flow/legal_splash/stinger", "boot_flow/legal_splash/nothing"},
+    {"boot_flow/legal_splash/legal_splash", "boot_flow/legal_splash/nothing____"},
+};
+
 constexpr char kFromPath[] = "^.^.legal_screen_activity_sentinel.stinger";
 
 // The three ways the flow spells its way to the legal screen and back.
@@ -1011,6 +1035,27 @@ void dump_flow() {
             // also why the very first attempt worked at all, loop and all.
             constexpr std::ptrdiff_t kWindow = 64 * 1024 * 1024;
             const std::uintptr_t from = node > kWindow ? node - kWindow : 0;
+
+            // The scene names first, since they are the point now.
+            for (const auto& scene : kScenes) {
+                const std::size_t len = std::strlen(scene.from);
+                for (std::uintptr_t at = from; at < node + kWindow; ++at) {
+                    char buffer[64]{};
+                    if (!read(at, buffer, len) || std::memcmp(buffer, scene.from, len) != 0) {
+                        continue;
+                    }
+                    __try {
+                        std::memcpy(reinterpret_cast<char*>(at), scene.to, len);
+                        logger::info("intro: scene at 0x{:012X}: \"{}\" -> \"{}\"", at,
+                                     scene.from, scene.to);
+                        g_patched.fetch_add(1);
+                    } __except (EXCEPTION_EXECUTE_HANDLER) {
+                        logger::info("intro: the scene write at 0x{:012X} faulted", at);
+                    }
+                    break;
+                }
+            }
+
             const std::size_t needle = std::strlen(kFromPath);
             for (std::uintptr_t at = from; at < node + kWindow; ++at) {
                 char buffer[64]{};
