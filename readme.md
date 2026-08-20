@@ -2,7 +2,7 @@
 
 Fixes for Red Dead Redemption 2, applied at runtime. No game files are modified.
 
-Ultrawide support is what it does today; the list below is meant to grow.
+Ultrawide support is the bulk of it today; the list below is meant to grow.
 
 ## Install
 
@@ -94,6 +94,27 @@ frame later.
 </details>
 
 <details>
+<summary><b>32:9 and wider</b> — the composition is kept, and you choose what happens to the rest</summary>
+
+21:9 is almost exactly the 2.35:1 frame cutscenes are composed for, so the
+corrected picture fills the screen. 32:9 is wider than the composition itself.
+
+![Three 32:9 frames: the game as shipped with bars on all four sides, the same shot framed by side bars, and the same shot expanded to both edges](docs/comparison-32-9.svg)
+
+```ini
+[ULTRAWIDE]
+ExpandCutscenesSideways = 0
+```
+
+`0` covers the extra width with black bars: you see the shot as it was framed.
+`1` shows what is there instead, which is more scene than anyone composed. Copy
+`RDR2.FusionFix.ini` next to the plugin to change it; without the
+file you get `0`.
+</details>
+
+### Startup screens
+
+<details>
 <summary><b>Startup logos and the legal screen</b> — skippable, without touching a game file</summary>
 
 ```ini
@@ -111,25 +132,6 @@ description, disables Red Dead Online. Nothing here modifies a game file.
 It is tied to one game build: the function it hooks is found by address, and
 the plugin checks the version and stays out if it does not match.
 [How it was found](docs/research/README.md)
-</details>
-
-<details>
-<summary><b>32:9 and wider</b> — the composition is kept, and you choose what happens to the rest</summary>
-
-21:9 is almost exactly the 2.35:1 frame cutscenes are composed for, so the
-corrected picture fills the screen. 32:9 is wider than the composition itself.
-
-![Three 32:9 frames: the game as shipped with bars on all four sides, the same shot framed by side bars, and the same shot expanded to both edges](docs/comparison-32-9.svg)
-
-```ini
-[MAIN]
-ExpandCutscenesSideways = 0
-```
-
-`0` covers the extra width with black bars: you see the shot as it was framed.
-`1` shows what is there instead, which is more scene than anyone composed. Copy
-`RDR2.FusionFix.ini` next to the plugin to change it; without the
-file you get `0`.
 </details>
 
 ## Known limits
