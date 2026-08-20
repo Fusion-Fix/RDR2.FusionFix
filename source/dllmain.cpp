@@ -511,7 +511,9 @@ DWORD WINAPI worker(LPVOID) {
 
     // Diagnostic, off unless the ini asks. It calls into the game to read the
     // boot flow; after this week that is not something to leave armed.
-    bootflow::init(module.base, config::current().dump_boot_flow);
+    bootflow::set_skip_intro(config::current().skip_intro);
+    bootflow::init(module.base,
+                   config::current().dump_boot_flow || config::current().skip_intro);
 
     if (const std::uintptr_t anchor = scan_until_found(module); anchor != 0) {
         const std::uintptr_t weight = anchor + patterns::letterbox::kWeight;

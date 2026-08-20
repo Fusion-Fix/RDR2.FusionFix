@@ -21,4 +21,9 @@ void init(std::uintptr_t module_base, bool enabled);
 // legal_screen" predicate and dumps the flow once, the first time it says yes.
 void tick();
 
+// Skip the legal screen by redirecting the stinger's to_legal link, which is
+// the single edit the .ymt mods make -- done in memory, so no game file is
+// touched. Must be set before init().
+void set_skip_intro(bool on);
+
 }  // namespace bootflow

@@ -207,6 +207,32 @@ void collect_candidates() {
     }
 }
 
+// The one string the whole feature turns on.
+//
+// Found at 0x0197A0C810C0 in a boot: "^.legal_screen" is the stinger's to_legal
+// target, and redirecting it to the stinger itself is the entire edit the .ymt
+// mods make. Fourteen characters against nine, so the replacement fits where
+// the original sits and the rest is padded with nulls.
+constexpr char kFromPath[] = "^.legal_screen";
+constexpr char kToPath[] = "^.stinger";
+
+std::atomic<bool> g_skip_intro{false};
+std::atomic<int> g_patched{0};
+
+// The write itself: nine bytes and five nulls, into memory the game already
+// keeps writable. No VirtualProtect, no code touched, nothing that a running
+// state machine is in the middle of.
+bool overwrite_path(std::uintptr_t at) {
+    __try {
+        char* target = reinterpret_cast<char*>(at);
+        std::memcpy(target, kToPath, sizeof(kToPath) - 1);
+        std::memset(target + sizeof(kToPath) - 1, 0, sizeof(kFromPath) - sizeof(kToPath) + 1);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // A path has names in it, not an alphabet.
 //
 // The first round found two "paths" and both were character tables --
@@ -256,6 +282,21 @@ std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
             }
             char text[96]{};
             std::memcpy(text, data + i, len);
+            // The target, if this is it.
+            if (len == sizeof(kFromPath) - 1 && std::memcmp(text, kFromPath, len) == 0) {
+                if (g_skip_intro.load(std::memory_order_relaxed)) {
+                    const bool ok = overwrite_path(from + i);
+                    logger::info("intro: \"{}\" at 0x{:012X} -> \"{}\"{}", kFromPath, from + i,
+                                 kToPath, ok ? "" : "  (the write failed)");
+                    if (ok) {
+                        g_patched.fetch_add(1);
+                    }
+                } else {
+                    logger::info("intro: found \"{}\" at 0x{:012X} (SkipIntro is off)", kFromPath,
+                                 from + i);
+                }
+            }
+
             const std::uint32_t h = quick_hash(text, len);
             EnterCriticalSection(&g_seen_lock);
             const bool fresh = !already_seen(h);
@@ -748,6 +789,10 @@ DWORD WINAPI early_thread(LPVOID) {
 }
 
 }  // namespace
+
+void set_skip_intro(bool on) {
+    g_skip_intro.store(on, std::memory_order_relaxed);
+}
 
 void init(std::uintptr_t module_base, bool enabled) {
     g_base = module_base;
