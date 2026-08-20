@@ -118,6 +118,17 @@ void hex_dump(const char* what, std::uintptr_t at, std::size_t bytes) {
 // Sliced across ticks so it never blocks the worker for long, and every path is
 // reported once.
 std::uintptr_t g_heap_base = 0;
+std::uintptr_t g_rejected[32]{};
+int g_rejected_count = 0;
+
+bool rejected(std::uintptr_t base) {
+    for (int i = 0; i < g_rejected_count; ++i) {
+        if (g_rejected[i] == base) {
+            return true;
+        }
+    }
+    return false;
+}
 std::size_t g_heap_size = 0;
 std::size_t g_heap_at = 0;
 int g_paths_seen = 0;
@@ -160,7 +171,17 @@ bool region_has_paths(std::uintptr_t base) {
     __try {
         const char* data = reinterpret_cast<const char*>(base);
         for (std::size_t i = 0; i + 16 < 64 * 1024; ++i) {
-            if (data[i] == '^' && data[i + 1] == '.' && data[i + 2] >= 32 && data[i + 2] < 127) {
+            if (data[i] != '^' || data[i + 1] != '.') {
+                continue;
+            }
+            // The same bar the scan sets, or the probe latches onto a region
+            // that has no paths in it: the last run stopped on a 2 MB region
+            // whose only qualification was the two characters.
+            std::size_t len = 0;
+            while (len < 40 && data[i + len] >= 32 && data[i + len] < 127) {
+                ++len;
+            }
+            if (len >= 8) {
                 return true;
             }
         }
@@ -191,7 +212,8 @@ bool find_heap() {
             }
         }
         if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
-            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 1024u * 1024) {
+            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize >= 1024u * 1024 &&
+            !rejected(base)) {
             ++probed;
             if (region_has_paths(base)) {
                 g_heap_base = base;
@@ -707,7 +729,19 @@ void early_tick() {
         (g_heap_size - g_heap_at) < kSlice ? (g_heap_size - g_heap_at) : kSlice;
     g_heap_at += scan_slice(g_heap_base + g_heap_at, length);
     if (g_heap_at >= g_heap_size) {
-        logger::info("early: heap pass done, {} path(s)", g_paths_seen);
+        if (g_paths_seen == 0) {
+            // Wrong region: note it and carry on, rather than treating the
+            // first one that answered as the answer.
+            logger::info("early: 0x{:012X} held no paths after all -- moving on", g_heap_base);
+            if (g_rejected_count < 32) {
+                g_rejected[g_rejected_count++] = g_heap_base;
+            }
+            g_heap_base = 0;
+            g_heap_size = 0;
+            g_heap_at = 0;
+        } else {
+            logger::info("early: heap pass done, {} path(s)", g_paths_seen);
+        }
     }
 }
 
