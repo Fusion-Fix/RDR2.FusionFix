@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "log.h"
+#include "watchpoint.h"
 
 namespace bootflow {
 namespace {
@@ -1052,6 +1053,35 @@ void dump_flow() {
                     } __except (EXCEPTION_EXECUTE_HANDLER) {
                         logger::info("intro: the scene write at 0x{:012X} faulted", at);
                     }
+                    break;
+                }
+            }
+
+            // Who reads the stinger's link? Ask the CPU.
+            //
+            // Ghidra will not say: the resolver is reached through tables its
+            // analysis never resolved, and three different routes into the flow
+            // code ended in debug infrastructure. A read watchpoint does not
+            // care how the address was computed -- it fires on the access, and
+            // the instruction it reports is the resolver we have been looking
+            // for. This is the same technique that found the FOV write site
+            // when static analysis could not.
+            //
+            // "^.legal_screen" is the right target: it is the stinger's
+            // to_legal, and it is read when the video ends -- which is after
+            // this walk runs, so the watchpoint is armed in time.
+            {
+                constexpr const char* kLink = "^.legal_screen";
+                const std::size_t link_len = std::strlen(kLink);
+                for (std::uintptr_t at = from; at < node + kWindow; ++at) {
+                    char buffer[32]{};
+                    if (!read(at, buffer, link_len + 1) ||
+                        std::memcmp(buffer, kLink, link_len) != 0 || buffer[link_len] != 0) {
+                        continue;
+                    }
+                    logger::info("intro: watching reads of \"{}\" at 0x{:012X} for 25 s", kLink,
+                                 at);
+                    watchpoint::find_writers(at, g_base, 25000, watchpoint::Trap::ReadsAndWrites);
                     break;
                 }
             }
