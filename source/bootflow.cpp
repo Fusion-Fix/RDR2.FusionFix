@@ -106,6 +106,92 @@ void hex_dump(const char* what, std::uintptr_t at, std::size_t bytes) {
     }
 }
 
+// The early pass: read the heap, call nothing.
+//
+// This is the piece that can work during the stinger. It calls no game
+// function, so Arxan's decryption schedule does not apply -- reading memory
+// needs nothing decrypted. What stopped it before was volume, and the region
+// profile settles that: the flow's strings live in the game's main heap, which
+// is the only writable private region of its size, so there is exactly one
+// place to look instead of 2877 MB spread over thousands.
+//
+// Sliced across ticks so it never blocks the worker for long, and every path is
+// reported once.
+std::uintptr_t g_heap_base = 0;
+std::size_t g_heap_size = 0;
+std::size_t g_heap_at = 0;
+int g_paths_seen = 0;
+std::uint32_t g_seen[128]{};
+int g_seen_count = 0;
+
+bool already_seen(std::uint32_t hash) {
+    for (int i = 0; i < g_seen_count; ++i) {
+        if (g_seen[i] == hash) {
+            return true;
+        }
+    }
+    if (g_seen_count < 128) {
+        g_seen[g_seen_count++] = hash;
+    }
+    return false;
+}
+
+std::uint32_t quick_hash(const char* text, std::size_t len) {
+    std::uint32_t h = 2166136261u;
+    for (std::size_t i = 0; i < len; ++i) {
+        h = (h ^ static_cast<unsigned char>(text[i])) * 16777619u;
+    }
+    return h;
+}
+
+void find_heap() {
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
+    auto at = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
+    const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
+    while (at < limit) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(at), &mbi, sizeof(mbi)) == 0 ||
+            mbi.RegionSize == 0) {
+            break;
+        }
+        if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
+            (mbi.Protect & PAGE_READWRITE) != 0 && mbi.RegionSize > g_heap_size) {
+            g_heap_size = mbi.RegionSize;
+            g_heap_base = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
+        }
+        at = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    }
+}
+
+std::size_t scan_slice(std::uintptr_t from, std::size_t length) {
+    __try {
+        const char* data = reinterpret_cast<const char*>(from);
+        for (std::size_t i = 0; i + 8 < length; ++i) {
+            if (data[i] != '^' || data[i + 1] != '.') {
+                continue;
+            }
+            std::size_t len = 0;
+            while (len < 95 && i + len < length && data[i + len] >= 32 && data[i + len] < 127) {
+                ++len;
+            }
+            if (len < 8) {
+                continue;
+            }
+            char text[96]{};
+            std::memcpy(text, data + i, len);
+            if (!already_seen(quick_hash(text, len))) {
+                logger::info("early: 0x{:012X}  \"{}\"", from + i, text);
+                ++g_paths_seen;
+            }
+            i += len;
+        }
+        return length;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return length;
+    }
+}
+
 // The current activity, through the chain the walk already proved works.
 bool current_activity(std::uint32_t* out) {
     __try {
@@ -538,6 +624,30 @@ void dump_flow() {
     logger::info("bootflow: --- done ---");
 }
 
+void early_tick() {
+    if (!g_enabled.load(std::memory_order_relaxed)) {
+        return;
+    }
+    if (g_heap_base == 0) {
+        find_heap();
+        if (g_heap_base == 0) {
+            return;
+        }
+        logger::info("early: heap 0x{:012X}, {} MB -- scanning it for \"^.\" paths", g_heap_base,
+                     g_heap_size / (1024 * 1024));
+    }
+    if (g_heap_at >= g_heap_size) {
+        return;
+    }
+    constexpr std::size_t kSlice = 24u * 1024 * 1024;
+    const std::size_t length =
+        (g_heap_size - g_heap_at) < kSlice ? (g_heap_size - g_heap_at) : kSlice;
+    g_heap_at += scan_slice(g_heap_base + g_heap_at, length);
+    if (g_heap_at >= g_heap_size) {
+        logger::info("early: heap pass done, {} path(s)", g_paths_seen);
+    }
+}
+
 }  // namespace
 
 void init(std::uintptr_t module_base, bool enabled) {
@@ -556,7 +666,9 @@ void init(std::uintptr_t module_base, bool enabled) {
                  module_base, global);
 }
 
+
 void tick() {
+    early_tick();
     if (!g_enabled.load(std::memory_order_relaxed) || g_base == 0) {
         return;
     }
