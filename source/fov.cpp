@@ -234,7 +234,10 @@ std::atomic<int> g_ramp_state{0};
 // whole ramp, so the moment it jumps is the cut. Half a degree is well above
 // the drift of a moving camera and far below the several degrees a cut brings.
 constexpr float kCutThreshold = 0.5f;
-constexpr unsigned kMaxCutLines = 200;
+// Session-global, unlike the screen and ramp traces: these do not reset at a
+// cutscene boundary. At the old size an evening ran them dry long before the
+// end, which hid exactly the late events worth having.
+constexpr unsigned kMaxCutLines = 3000;
 std::atomic<unsigned> g_cut_lines{0};
 std::atomic<float> g_dst_last_in[kMaxDestinations]{};
 
@@ -254,7 +257,7 @@ std::atomic<unsigned> g_screen_lines{0};
 std::atomic<float> g_last_screen{0.0f};
 std::atomic<float> g_prev_weight{0.0f};
 
-constexpr unsigned kMaxNocorrLines = 300;
+constexpr unsigned kMaxNocorrLines = 3000;  // session-global, see kMaxCutLines
 std::atomic<unsigned> g_nocorr_lines{0};
 
 constexpr std::uint32_t kTagMask = 0x000000FFu;
@@ -1074,7 +1077,7 @@ std::atomic<int> g_ramp_trace{0};
 std::atomic<unsigned long long> g_dst_clock{0};
 std::atomic<unsigned long long> g_dst_used[kMaxDestinations]{};
 std::atomic<unsigned long long> g_dst_evictions{0};
-constexpr unsigned long long kMaxEvictionLines = 60;
+constexpr unsigned long long kMaxEvictionLines = 600;  // session-global, see kMaxCutLines
 std::atomic<unsigned long long> g_evictions_logged{0};
 
 bool is_stack_address(std::uintptr_t addr) {
