@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <stacktrace>
 
 #include "bars.h"
 #include "bootflow.h"
@@ -1102,20 +1103,69 @@ DWORD WINAPI worker(LPVOID) {
 
 }  // namespace
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) {
-        // First thing, before anything can fail: proof of load that survives an
-        // unwritable game folder, a missing thread, or a crash further down.
-        OutputDebugStringA("[RDR2.FusionFix] DLL_PROCESS_ATTACH\n");
+inline bool IsModuleUAL(HMODULE mod)
+{
+    if (GetProcAddress(mod, "IsUltimateASILoader") != NULL)
+        return true;
+    return false;
+}
 
-        g_self = module;
-        DisableThreadLibraryCalls(module);
-        // DllMain runs under the loader lock; everything real happens on our
-        // own thread.
-        if (HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr)) {
-            CloseHandle(thread);
+bool IsUALPresent()
+{
+    for (const auto& entry : std::stacktrace::current())
+    {
+        HMODULE hModule = NULL;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)entry.native_handle(), &hModule))
+        {
+            if (IsModuleUAL(hModule))
+                return true;
         }
-    } else if (reason == DLL_PROCESS_DETACH) {
+    }
+    return false;
+}
+
+void Init()
+{
+
+}
+
+extern "C"
+{
+    void __declspec(dllexport) InitializeASI()
+    {
+        static std::once_flag initFlag;
+        std::call_once(initFlag, []()
+        {
+            // First thing, before anything can fail: proof of load that survives an
+            // unwritable game folder, a missing thread, or a crash further down.
+            OutputDebugStringA("[RDR2.FusionFix] InitializeASI\n");
+
+            // On a thread, because worker() does not return.
+            //
+            // It waits for Arxan to decrypt -- up to two minutes of retries --
+            // and then loops for the rest of the session: the letterbox state is
+            // re-read every tick and the aspect decisions re-derived from it,
+            // which is what makes changing resolution mid-game work. Calling it
+            // here would block whoever called us, permanently.
+            //
+            // The thread still leaves DllMain, which was the point of the
+            // change: it is created out here, once the loader lock is gone.
+            if (HANDLE thread = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr)) {
+                CloseHandle(thread);
+            }
+        });
+    }
+}
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpReserved)
+{
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        g_self = hModule;
+        if (!IsUALPresent()) { InitializeASI(); }
+    }
+    if (reason == DLL_PROCESS_DETACH)
+    {
         fov::uninstall();
         overlay::restore();
         uibox::restore();
