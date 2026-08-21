@@ -432,6 +432,54 @@ plausibly the same fault seen at different weights. That is not proven: the
 measurement that would prove it was never taken, and the log it would have come
 from is gone. Treat it as open but not currently observable.
 
+### Solved: the one-frame flash in the ramp was a stale echo
+
+Twelve genuine one-frame flashes were recorded in a two-hour session on
+2026-08-21 -- the value jumps and is back ten to fifteen milliseconds later.
+Four of them fell inside the ramp and were fully traced.
+
+All four carry the same signature one frame earlier: `skip-own` on every copy
+slot. The plugin recognised the incoming value as its own, and it was right to.
+The ring tolerance is `1e-5`, so a hit is not a coincidence of nearby cameras;
+the value really had been written by this plugin.
+
+What was wrong was its age. Reconstructing the weight that could have produced
+each flash reproduces it exactly:
+
+| Flash | Value | Authored camera | Weight that made it | Weight when handed back | Age |
+|---|---|---|---|---|---|
+| 11:30:36.597 | 45.2818 | 49.4566 | 0.3688 | 0.4871 | ~10 frames |
+| 11:33:58.628 | 50.0612 | 54.3021 | 0.3498 | 0.5149 | ~15 frames |
+
+The game hands a value back ten to fifteen frames after we wrote it. Settled,
+that is harmless: the factor is the same every frame, so a stale value and a
+fresh one are the same number. Inside a ramp the factor sweeps, and fifteen
+frames of it is five degrees.
+
+Passing the value through therefore re-displayed a stale frame, and the frame
+after corrected again -- one frame up, one frame back.
+
+**The rule now refreshes rather than passes through.** Each ring entry carries
+the factor it was computed with, so the authored value is recoverable exactly:
+the correction is a single multiplication in tangent space, and dividing by the
+same factor undoes it. The recovered value is then corrected for the current
+weight. When the two factors agree, which is the whole settled phase, nothing
+happens at all.
+
+Both reproductions are in the self-test. If the refresh ever computes a
+different correction than the one that produced these flashes, those checks fail.
+
+### Still open: four flashes at full weight
+
+The same session recorded flashes at 11:46:52, 12:57:15, 12:58:35 and 12:58:38,
+all at weight 1.0000 -- settled, not in a ramp, so the explanation above does not
+cover them. Their direction is the other way round as well: the value drops
+eight to eleven degrees for one frame and returns.
+
+No decision trace survives for any of them, because `CUT` and `NOCORR` were
+session-global budgets and both had been spent by 11:34. They reset with the
+screen trace now, so the next session that produces one of these will record it.
+
 ## Open: the 2D layer
 
 Without bars, 2D elements are too small -- they still lay out for the 2560x1090

@@ -339,6 +339,15 @@ bool carries_tag(float value) {
 constexpr std::size_t kOutputRing = 32;
 std::atomic<std::uint32_t> g_our_outputs[kOutputRing]{};
 std::atomic<std::size_t> g_output_next{0};
+// The factor each entry was computed with.
+//
+// A ring hit says a value is ours. It does not say it is current, and during a
+// ramp those are different things -- see the refresh at the skip-own site.
+// Keeping the factor makes the original camera value recoverable exactly: the
+// correction is one multiplication in tangent space, so dividing by the same
+// factor undoes it.
+std::atomic<float> g_ring_factor[kOutputRing]{};
+std::atomic<unsigned long long> g_refreshes{0};
 
 // Provenance, so a ring hit can be read rather than guessed at.
 //
@@ -356,13 +365,14 @@ std::atomic<unsigned long long> g_ring_written_at[kOutputRing]{};  // GetTickCou
 std::atomic<int> g_ring_slot[kOutputRing]{};                       // -1 = from the clamp
 std::atomic<std::size_t> g_ring_writer{static_cast<std::size_t>(-1)};
 
-void remember_our_output(float value, int slot) {
+void remember_our_output(float value, int slot, double factor) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
     const std::size_t index = g_output_next.fetch_add(1, std::memory_order_relaxed) % kOutputRing;
     g_our_outputs[index].store(bits, std::memory_order_relaxed);
     g_ring_written_at[index].store(GetTickCount64(), std::memory_order_relaxed);
     g_ring_slot[index].store(slot, std::memory_order_relaxed);
+    g_ring_factor[index].store(static_cast<float>(factor), std::memory_order_relaxed);
 }
 
 // A hair of tolerance, because our own output does not come back unchanged.
@@ -417,6 +427,10 @@ void remember_our_output(float value, int slot) {
 // is no width that catches our blended value without also catching something
 // that must not be caught.
 constexpr float kOursTolerance = 1e-5f;
+// Below this the refresh would change nothing worth writing. The factor moves by
+// about 0.003 per frame through a ramp and is identical frame to frame once the
+// weight has settled, so this only ever suppresses the settled case.
+constexpr double kFactorDrift = 1e-6;
 
 // The input this structure carried on the call before, maintained for every
 // slot on every call -- unlike g_dst_last_in, which only tracks the rendered
@@ -1282,6 +1296,11 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
             if (weight > 0.0f && previous_weight <= 0.0f) {
                 g_screen_lines.store(0, std::memory_order_relaxed);
                 g_last_screen.store(0.0f, std::memory_order_relaxed);
+                // Session-global until 2026-08-21, and both ran dry inside the
+                // first fifteen minutes. The flashes still unexplained are the
+                // late ones, so these reset with the screen trace now.
+                g_cut_lines.store(0, std::memory_order_relaxed);
+                g_nocorr_lines.store(0, std::memory_order_relaxed);
                 g_ramp_trace.store(kRampTrace, std::memory_order_relaxed);
                 logger::info("--- cutscene begins, screen and ramp traces reset ---");
             } else if (previous_weight >= kSettledWeight && weight < kSettledWeight &&
@@ -1301,6 +1320,11 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
                 // being corrected while settled.
                 g_screen_lines.store(0, std::memory_order_relaxed);
                 g_last_screen.store(0.0f, std::memory_order_relaxed);
+                // Session-global until 2026-08-21, and both ran dry inside the
+                // first fifteen minutes. The flashes still unexplained are the
+                // late ones, so these reset with the screen trace now.
+                g_cut_lines.store(0, std::memory_order_relaxed);
+                g_nocorr_lines.store(0, std::memory_order_relaxed);
                 g_ramp_trace.store(kRampTrace, std::memory_order_relaxed);
                 // The clamp census too, and this is the line the run turns on.
                 //
@@ -1676,12 +1700,53 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
         return;
     }
 
-    // false: the clamp's own outputs do not count as ours here. See kSeparateRings.
-    if (is_our_own_output_for(original, previous_input,
-                              slot != kNoSlot
-                                  ? g_dst_last_ours[slot].load(std::memory_order_relaxed)
-                                  : 0.0f,
-                              false)) {
+    // Or it is one of ours -- but not necessarily a current one.
+    //
+    // Measured on 2026-08-21: the game hands back a value this plugin wrote ten
+    // to fifteen frames earlier. The ring recognises it, correctly; the tolerance
+    // is 1e-5, so there is no doubt about whose value it is. What is wrong is its
+    // age. It was computed for the weight of an earlier frame, and during a ramp
+    // fifteen frames of weight is five degrees of field of view.
+    //
+    // Passing it through therefore re-displays a stale frame, and the next frame
+    // corrects again: one frame up, one frame back. That is exactly the flash,
+    // and it was reproduced from the log to four decimals --
+    //
+    //   corrected(49.4566, w 0.3688) = 45.2818, handed back at w 0.4871
+    //   corrected(54.3021, w 0.3498) = 50.0612, handed back at w 0.5149
+    //
+    // So refresh instead of passing through: divide out the factor it was made
+    // with, which recovers the camera value the game authored, and apply the
+    // current one. Settled, the two factors are equal and this is a no-op --
+    // which is why a cutscene that has finished fading in cannot change.
+    if (const int hit = ring_match_index(original, false); hit >= 0) {
+        const float made_with = g_ring_factor[hit].load(std::memory_order_relaxed);
+        if (weight > 0.0f && made_with > 0.0f) {
+            const double k = effective_k(weight, g_bar_addr);
+            const double scaled = 1.0 + (k - 1.0) * static_cast<double>(g_strength.load());
+            const double now_factor = framing::blended_factor(scaled, weight);
+            if (std::fabs(now_factor - static_cast<double>(made_with)) > kFactorDrift) {
+                const double authored =
+                    framing::corrected_vfov_deg(original, 1.0 / static_cast<double>(made_with));
+                float refreshed =
+                    static_cast<float>(framing::corrected_vfov_deg(authored, now_factor));
+                refreshed = separate_from_authored(refreshed);
+                refreshed = tag(refreshed);
+                remember_our_output(refreshed, slot == kNoSlot ? -1 : static_cast<int>(slot),
+                                    now_factor);
+                mark_carries_ours(dst);
+                g_refreshes.fetch_add(1, std::memory_order_relaxed);
+                g_current_ours.store(refreshed, std::memory_order_relaxed);
+                remember_source_output(src, refreshed);
+                remember_frame_output(refreshed);
+                if (slot != kNoSlot) {
+                    g_dst_last_ours[slot].store(refreshed, std::memory_order_relaxed);
+                }
+                std::memcpy(reinterpret_cast<void*>(fov_addr), &refreshed, sizeof(refreshed));
+                finish(refreshed, "refresh-own");
+                return;
+            }
+        }
 
         g_current_ours.store(original, std::memory_order_relaxed);
         finish(original, "skip-own");
@@ -1717,6 +1782,7 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
     }
 
     float result = original;
+    double used_factor = 0.0;  // what `result` was made with, kept for the ring
 
     switch (g_config.mode) {
         case Mode::Off:
@@ -1775,6 +1841,7 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
             const double scaled = 1.0 + (k - 1.0) * static_cast<double>(g_strength.load());
             const double factor = framing::blended_factor(scaled, weight);
             result = static_cast<float>(framing::corrected_vfov_deg(original, factor));
+            used_factor = factor;
 
             // Order matters: k came from the bar height just above, so the
             // heights may only be cleared afterwards. The camera update runs
@@ -1853,7 +1920,7 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
     result = tag(result);
     // Only corrections go into the ring. That is the whole point of it: it has
     // to hold what we wrote, not what the game wrote.
-    remember_our_output(result, slot == kNoSlot ? -1 : static_cast<int>(slot));
+    remember_our_output(result, slot == kNoSlot ? -1 : static_cast<int>(slot), used_factor);
     mark_carries_ours(dst);  // everything read out of here from now on is ours
 
     g_current_ours.store(result, std::memory_order_relaxed);
@@ -2156,7 +2223,8 @@ void clamp_detour(std::uintptr_t camera) {
             // written. Same rule as the other correction site, same reason.
             corrected = separate_from_authored(corrected);
             corrected = tag(corrected);
-            remember_our_output(corrected, -1);  // -1: written by the clamp, not by a slot
+            // -1: written by the clamp, not by a slot
+            remember_our_output(corrected, -1, factor);
             g_clamp_last_ours[seat].store(corrected, std::memory_order_relaxed);
             std::memcpy(reinterpret_cast<void*>(camera + patterns::kFocalClampFov), &corrected,
                         sizeof(corrected));
