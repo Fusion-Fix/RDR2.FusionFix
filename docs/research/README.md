@@ -313,7 +313,13 @@ it on cannot break a startup.
 rschi extracted `data_0.rpf/data/ui/startup_data.rpf` and with it
 `boot_flow/boot_launcher_flow.ymt` -- the file the mod replaces. It is RBF,
 Rockstar's binary XML, so the game accepts both that and the plain XML the mod
-ships. A copy sits beside this file as `boot_launcher_flow.original.ymt`.
+ships.
+
+The file itself is not kept here -- it is Rockstar's, not ours, and this
+repository ships no game data. Everything read out of it is written down below,
+which is what the copy was for. To look again, extract
+`data_0.rpf/data/ui/startup_data.rpf` with OpenIV and take
+`boot_flow/boot_launcher_flow.ymt` out of it.
 
 This is the measurement that should have come first. It settles three things
 that a day of guessing did not.
