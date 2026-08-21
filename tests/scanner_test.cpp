@@ -210,6 +210,29 @@ void test_framing() {
     check(std::fabs(corrected - 60.0 * k) > 1.0, "tangent space differs from naive angle scaling");
     check_near(framing::corrected_vfov_deg(60.0, 1.0), 60.0, 1e-9, "k = 1 is the identity");
 
+    // Undoing a correction, which is what the stale-echo refresh does.
+    //
+    // The plugin gets its own output back ten to fifteen frames late, recognises
+    // it, and has to recover the value the game authored before it can redo the
+    // correction for the current weight. Dividing by the same factor is that
+    // inverse, exactly, because the whole correction is one multiplication in
+    // tangent space.
+    for (const double f : {0.744186, 0.9, 0.93761, 1.0}) {
+        const double there = framing::corrected_vfov_deg(54.3021, f);
+        check_near(framing::corrected_vfov_deg(there, 1.0 / f), 54.3021, 1e-9,
+                   "correcting and uncorrecting returns the authored value");
+    }
+
+    // The two flashes measured on 2026-08-21, reproduced from the log.
+    //
+    // Both are a value this plugin wrote at one weight and was handed back at
+    // another. If these numbers ever stop matching, the refresh is computing a
+    // different correction than the one that produced the flash.
+    check_near(framing::corrected_vfov_deg(49.4566, framing::blended_factor(k, 0.3688)), 45.2818,
+               1e-3, "the 11:30:36 flash is our own output from weight 0.3688");
+    check_near(framing::corrected_vfov_deg(54.3021, framing::blended_factor(k, 0.3498)), 50.0612,
+               1e-3, "the 11:33:58 flash is our own output from weight 0.3498");
+
     // Deriving k from the game's own bar fraction. The constants are the values
     // measured in the running game, see docs/messungen.md.
     constexpr double kBarPerWeight = 0.127907;  // = (1 - k)/2 at 3440x1440

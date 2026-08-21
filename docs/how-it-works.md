@@ -432,6 +432,84 @@ plausibly the same fault seen at different weights. That is not proven: the
 measurement that would prove it was never taken, and the log it would have come
 from is gone. Treat it as open but not currently observable.
 
+### Solved: the one-frame flash in the ramp was a stale echo
+
+Twelve genuine one-frame flashes were recorded in a two-hour session on
+2026-08-21 -- the value jumps and is back ten to fifteen milliseconds later.
+Four of them fell inside the ramp and were fully traced.
+
+All four carry the same signature one frame earlier: `skip-own` on every copy
+slot. The plugin recognised the incoming value as its own, and it was right to.
+The ring tolerance is `1e-5`, so a hit is not a coincidence of nearby cameras;
+the value really had been written by this plugin.
+
+What was wrong was its age. Reconstructing the weight that could have produced
+each flash reproduces it exactly:
+
+| Flash | Value | Authored camera | Weight that made it | Weight when handed back | Age |
+|---|---|---|---|---|---|
+| 11:30:36.597 | 45.2818 | 49.4566 | 0.3688 | 0.4871 | ~10 frames |
+| 11:33:58.628 | 50.0612 | 54.3021 | 0.3498 | 0.5149 | ~15 frames |
+
+The game hands a value back ten to fifteen frames after we wrote it. Settled,
+that is harmless: the factor is the same every frame, so a stale value and a
+fresh one are the same number. Inside a ramp the factor sweeps, and fifteen
+frames of it is five degrees.
+
+Passing the value through therefore re-displayed a stale frame, and the frame
+after corrected again -- one frame up, one frame back.
+
+**The rule now refreshes rather than passes through.** Each ring entry carries
+the factor it was computed with, so the authored value is recoverable exactly:
+the correction is a single multiplication in tangent space, and dividing by the
+same factor undoes it. The recovered value is then corrected for the current
+weight. When the two factors agree, which is the whole settled phase, nothing
+happens at all.
+
+Both reproductions are in the self-test. If the refresh ever computes a
+different correction than the one that produced these flashes, those checks fail.
+
+### Solved: the flash at full weight was the second-write rule
+
+The first session with the trace budgets reset caught one, on 2026-08-21 at
+13:33:34, two seconds into a settled cutscene. This is the class the section
+above could not explain, and the trace reads cleanly:
+
+```
+.560  CUT    slot 25  in 26.9915 -> 48.8460   decision CORRECT
+.560  NOCORR slot 25  in 26.9915  prev 37.3483  decision skip-2nd
+.570  SCREEN         20.2572 -> 26.9915  (+6.7343)
+.580  SCREEN         26.9915 -> 20.2572  (-6.7343)
+```
+
+Slot 25 was corrected once in that frame, with an authored 48.8460. It was then
+called again in the same frame with a *different* authored value, 26.9915. The
+second-write rule was purely a timer -- same slot, same frame, skip -- so it
+waved the second one through, and one frame later the shader read 26.9915: the
+raw camera value, 6.73 degrees too wide. `corrected(26.9915) = 20.2572`, which is
+what the frames either side show.
+
+The rule was written to catch our own output coming back inside one frame, in a
+form the ring had lost track of. It now has to actually be that value: a second
+write is skipped only when it matches what this destination was last given by
+us, within the echo window. A second write carrying a different camera state is
+a different state, and gets corrected.
+
+This is the same movement as everywhere else in this file -- from "when did it
+happen" to "where did it come from".
+
+### Still open: the other flashes at full weight
+
+
+The same session recorded flashes at 11:46:52, 12:57:15, 12:58:35 and 12:58:38,
+all at weight 1.0000 -- settled, not in a ramp, so the explanation above does not
+cover them. Their direction is the other way round as well: the value drops
+eight to eleven degrees for one frame and returns.
+
+No decision trace survives for any of them, because `CUT` and `NOCORR` were
+session-global budgets and both had been spent by 11:34. They reset with the
+screen trace now, so the next session that produces one of these will record it.
+
 ## Open: the 2D layer
 
 Without bars, 2D elements are too small -- they still lay out for the 2560x1090
@@ -775,3 +853,138 @@ after this feature spent a good many of them.
 - The offsets in `patterns::candidates` are raw addresses for 1.0.1491.50 and
   are wrong for any other build. Only the shader constant among them is used in
   normal operation; the rest exist for diagnostics.
+
+## The experiments that were tried and switched off
+
+Eight of these lived in `fov.cpp` as `constexpr bool ... = false` with their
+reasoning beside them. The reasoning is the valuable part and it is here now;
+the code is gone, because a reader of the source should see what runs.
+
+Each was built, measured in the running game, and reverted because the
+measurement said it did not help. They are worth knowing before anyone has the
+same idea again.
+
+### `kCorrectOnlySettled`
+
+Correct only while the letterbox is fully in, not while it slides.
+
+Ramping the correction with the bar weight was chosen early on so the correction would arrive smoothly rather than snap. It was the wrong thing to attach it to, and the measurement finally says why: during the whole transition the game's own camera does not move. 322 of 436 corrections during ramps arrive with in = 51.2820 exactly, the rest within 0.02 of it. The game slides the bars over an unchanged frame and *then* cuts to the cutscene camera.
+
+So the ramp is a mask, not a reframing -- and by following it we invent a twelve-degree zoom that the unmodded game never performs, which then snaps when the real cutscene camera arrives. In and back out, and the longer the transition the further the excursion. That matches every report.
+
+Correcting only at a settled weight puts our change at the same moment as the game's own cut, where it is hidden. The cost is that the correction can no longer ease in -- but there was nothing to ease into. Ramp the correction with the bar weight again, now that what it used to amplify is gone.
+
+It was switched off when the transition judder was still unexplained, and the reasoning then was sound as far as it went: during a fade-in the game does not reframe -- the authored value sits at a constant 51.2820 for the whole ramp, measured -- so following the bars invents a twelve-degree zoom the game never performs.
+
+That observation still stands. What has changed is everything the ramp was competing with: the shader-match tolerance was fifty times too wide, two structures were corrected per frame, the tag verification checked a table that contained authored values, our own output came back rounded past the tag, and the focal-length clamp quietly reverted the result. Each of those turned the ramp into a fight; none of them is left.
+
+So the choice is now what it should have been all along: a smooth invented zoom, or two clean jumps at the cuts. One constant, and a judgement about pixels rather than about correctness.
+
+### `kCorrectAllWhenSettled`
+
+TRIED AND REVERTED. Correcting every camera state in an established cutscene compounds, exactly as the original design did, and the ring did not prevent it.
+
+Measured on the shader constant, so on the picture rather than on our own bookkeeping:
+
+w 0.9999  ->  29.7821     correct: 39.3141 corrected once w 1.0000  ->  22.3802     2*atan(k*tan(29.78/2)) -- corrected twice
+
+12.2887 appeared as well, a value that never occurs when only the rendered camera is corrected. rschi saw it before the log did: "the picture is a bit too close".
+
+Why the ring did not catch it: a corrected value reaching another state as input does not arrive verbatim. It goes through the camera code, which is arithmetic, and arithmetic destroys both the low mantissa bits carrying the tag and any hope of exact equality. The ring can only catch verbatim copies -- which is precisely what the note above the tag says, and I built on it anyway.
+
+The one-frame gap after a cut therefore cannot be closed this way. Closing it needs a signal that a cut has happened *before* the shader constant confirms it, not a wider net.
+
+### `kIdentityTest`
+
+What the ring cannot tell apart, and what can.
+
+The ring has to match across structures: its job is to recognise our own output when the game hands it to a *different* camera state as input, which is what compounded into a threefold zoom the last time it was missing. So it cannot be replaced by a per-camera test -- that would bring the compounding back, and that one is visible as a picture that is too close.
+
+But the two cases the ring confuses are distinguishable, just not by the value alone:
+
+copied from another structure -- the value *changed* to ours, because the game propagated it this frame an authored value that collides -- the value did not change; it is what this camera has been carrying all along
+
+Nothing copies a value that is already there. So a value that equals this structure's own previous input is authored, whatever the ring says about it.
+
+REFUTED IN GAME, and the refutation is worth more than the idea was.
+
+The game copies one camera state into dozens of structures and does it again on every call. A propagated value therefore looks *unchanged* from its second call onwards -- indistinguishable from an authored one by exactly the test above. The log showed it plainly: slots 3, 50, 25 and 27 all carrying the same 39.3248, and then
+
+MISS  slot 3  we wrote 22.3802, the picture shows 39.3141
+
+where 22.3802 is 39.3141 corrected twice. 200 of them in one session, visible as a picture jittering frame by frame.
+
+So the discriminator does not exist in this form: "did the value change" says nothing about where it came from when the source rewrites it every call. Not a tuning problem -- the premise is wrong, and no threshold repairs it.
+
+Left in place, switched off, because the machinery it needed (per-slot input history, per-object memory of our own writes) is sound and would be rebuilt identically by whoever tries the next idea. OFF. Measured in game: the picture jitters frame by frame in cutscenes, which is the signature of a camera being corrected twice in some frames and not at all in others. So one of the two rules below fires on cases it was not meant for, and the reasoning above is wrong somewhere. The log says where; until then this stays off and the ring alone decides, exactly as in v0.5.0.
+
+### `kFrameOutputRule`
+
+What we have written in the frame currently in progress.
+
+The per-slot rule was not enough, and the log says exactly why: in the frame that still flickered, the two writes landed in *different* structures.
+
+00:31:00.857  slot 29  correcting 51.2820 -> 39.3190     the authored camera 00:31:00.857  slot 25  correcting 39.3184 -> 29.7806     our value, again
+
+Slot 25 had not been corrected that frame, so nothing stopped it. What the two share is the frame, not the structure.
+
+Scoping the comparison to one frame is what makes a generous window safe here. The ring spans half a second and has to be held at 1e-5, because widening it was measured to swallow values that needed correcting. This set is emptied every frame and holds at most a handful of entries, so 1e-3 cannot reach anything but our own output: an authored value sits 0.3 relative from its correction, three hundred times further out. OFF, after three measurements that trade one artefact for another:
+
+per structure only      cutscene flashes briefly   cinematic camera fine per frame, any weight   cutscene fixed             cinematic camera flickers per frame, settled only both flicker
+
+The middle row is the tempting one, but the manual cinematic camera is used in ordinary play and the cutscene is one scene, so the version with no regression wins. Restricting the rule to settled scenes helped neither, which says the two regimes are not separable by weight here -- unlike the focal clamp, where that same split worked.
+
+Kept whole, with the log lines that motivated it, because the diagnosis behind it stands: the same camera really is corrected twice in one frame, in two different structures. What is missing is a way to tell which of the two writes the game will render, and that is not a value question either.
+
+### `kSeparateRings`
+
+The two correction sites must not share one ring.
+
+Proven from the decision trace, not argued. Every frame the focal clamp writes 39.3141 into the ring -- its correction of another camera -- and that is, to the last decimal, the cutscene camera's authored field of view. ApplyCameraState reads the same ring, so every frame it takes that camera's own authored value for our output and skips it:
+
+FLIP skip-own slot 25  in 39.3141 -> out 39.3141   (every frame, 155 of them) FLIP CORRECT  slot 25  in 39.3131 -> out 29.7723   (the second write saves it)
+
+The structure is written twice per frame, and only the second write is corrected. In the frames where that second write does not come, nothing is corrected at all -- and those are exactly the visible faults:
+
+23:02:56.801   skip-own(39.3141)                      <- the one-frame flash 23:03:04.102   skip-own(39.3141), skip-not(27.9647)   <- and dozens in a row, ...                                                      the sustained jump
+
+So the clamp's outputs are invisible to ApplyCameraState from here on. The other direction stays: the clamp still sees everything, because it does need to recognise what ApplyCameraState just wrote or it would correct it twice. OFF. Measured: the picture came out too close, which is the compounding signature, so the sharing is load-bearing in *both* directions -- the clamp's corrected value evidently flows back into camera states, and without seeing it in the ring, ApplyCameraState corrects it a second time.
+
+That is worth knowing plainly: the ring cannot be split, and the value that poisons it is written by the clamp. So the way out is not to hide the clamp's output but to stop producing it -- see kCorrectInClamp, which is one constant away and switches off the second correction site entirely.
+
+### `kRefreshRingEntry`
+
+Let the entry follow the value it stands for.
+
+The fade-out jump comes from the ring being outrun by its own value. While a scene fades we write nothing new -- every call is recognised and skipped -- so the ring keeps the number from the settled phase while the game blends the real one a little further every frame:
+
+16:16:44.360  skip-own slot 29  in 39.3194   recognised 16:16:44.380  CORRECT  slot 29  in 39.3200   not recognised -> 32.4782
+
+39.3200 against the stored 39.3190 is 2.5e-5 relative, outside the window. The value never changed hands, it only drifted, and after enough frames of drift the plugin corrects its own output for the second time.
+
+Updating the matching entry in place fixes that without touching the tolerance and without growing the ring: the entry tracks the drift, so the distance to be bridged stays one frame's worth instead of accumulating. Deliberately not an append -- a dozen structures carry the same value each frame, and appending would flood all thirty-two entries with one number and evict the other cameras' history. OFF. Measured: the fade-out jump stayed and a new flash appeared on the way *in*, where nothing had been wrong. Following the value keeps the entry alive but also lets it wander onto something that needed correcting -- on the way in we write a fresh correction every frame, so an entry that drifts is an entry that no longer stands for anything in particular.
+
+The diagnosis behind it holds and is worth keeping: during a fade-out the ring is outrun by its own value, 39.3190 stored against 39.3200 arriving. The cure is not to let the entry drift.
+
+### `kSeparateFromAuthored`
+
+Make the collision impossible instead of trying to detect it.
+
+Two attempts at telling our own output from an authored value went wrong, because the provenance of a float is not in the float. This gives up on detecting and removes the ambiguity at the source: if a correction would land close enough to an authored value to be confused with it, move it away.
+
+The flash was our 39.3139 against an authored 39.3141, 5e-6 apart inside a 1e-5 window. Push our value four thousandths of a degree clear and the ring cannot mistake the two: they are then ten times further apart than its tolerance, with the round trip's own rounding of about 1e-4 absolute still comfortably inside.
+
+What it costs: 0.004 deg on a 39 deg field is 1e-4 relative, a fraction of a pixel at the frame edge, and the same order as the rounding the value picks up anyway on its way through focal length.
+
+What it does not cost: a single decision. Nothing below reads a flag or takes a branch it did not take before -- only the value we write changes, by an amount nobody can see. That matters, because both previous attempts failed by introducing a new way for the correction to compound, and this one cannot: at worst it does nothing. OFF. Tested in game and it changed nothing, unconditional offset included.
+
+Which settles the question rather than leaving it open: the flip-flop is not caused by the two values coinciding, or moving ours 0.004 deg away would have stopped it. Something else decides, frame by frame, whether that camera gets corrected, and the value is only how it becomes visible.
+
+Kept, switched off, with the reasoning intact -- it is the cheapest way for the next attempt to know this ground has been walked.
+
+### `kSkipTinyCorrections`
+
+A correction that changes nothing must not be recorded as if it had.
+
+Both correction sites blend towards the full factor with the letterbox weight, so at the start of a ramp they compute the value they were given. Remembering that as our own output puts an authored value into the ring, and the ring then mistakes that camera's own value for ours for as long as the entry lives. Below this threshold the write is skipped entirely: no memory of it, and no change to the picture, since there was none to make. OFF with the rest. The reasoning still looks sound -- a correction that changes nothing should not be remembered as if it had -- but it made no measurable difference either, and shipping an unmeasured change is how the last three regressions got in.
+
