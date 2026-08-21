@@ -1907,9 +1907,26 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
         // after its cut with this rule running through the ramp, which is what
         // that looks like from the outside.
 
+        // Timing alone was not enough, and it cost a frame.
+        //
+        // Measured 2026-08-21, at weight 1.0000, two seconds into a scene: slot
+        // 25 was corrected with an authored 48.8460, then called again in the
+        // same frame with a different authored value, 26.9915. The rule saw only
+        // "second write, same frame" and waved it through. One frame later the
+        // shader read 26.9915 -- the raw camera value, uncorrected, 6.73 degrees
+        // wide. That is the flash.
+        //
+        // The rule's own justification is "the second write is our own value
+        // coming back", so it now has to be that value. A second write carrying
+        // a different camera state is a real state, and gets corrected.
         const long long last =
             slot != kNoSlot ? g_dst_last_correct_at[slot].load(std::memory_order_relaxed) : 0;
-        if (last != 0 && ticks_to_ms(now - last) < window) {
+        const float ours_here =
+            slot != kNoSlot ? g_dst_last_ours[slot].load(std::memory_order_relaxed) : 0.0f;
+        const bool came_back =
+            ours_here != 0.0f &&
+            std::fabs(original - ours_here) <= std::fabs(ours_here) * kEchoWindow;
+        if (last != 0 && ticks_to_ms(now - last) < window && came_back) {
             g_second_writes.fetch_add(1, std::memory_order_relaxed);
             finish(original, "skip-2nd");
             return;

@@ -469,7 +469,37 @@ happens at all.
 Both reproductions are in the self-test. If the refresh ever computes a
 different correction than the one that produced these flashes, those checks fail.
 
-### Still open: four flashes at full weight
+### Solved: the flash at full weight was the second-write rule
+
+The first session with the trace budgets reset caught one, on 2026-08-21 at
+13:33:34, two seconds into a settled cutscene. This is the class the section
+above could not explain, and the trace reads cleanly:
+
+```
+.560  CUT    slot 25  in 26.9915 -> 48.8460   decision CORRECT
+.560  NOCORR slot 25  in 26.9915  prev 37.3483  decision skip-2nd
+.570  SCREEN         20.2572 -> 26.9915  (+6.7343)
+.580  SCREEN         26.9915 -> 20.2572  (-6.7343)
+```
+
+Slot 25 was corrected once in that frame, with an authored 48.8460. It was then
+called again in the same frame with a *different* authored value, 26.9915. The
+second-write rule was purely a timer -- same slot, same frame, skip -- so it
+waved the second one through, and one frame later the shader read 26.9915: the
+raw camera value, 6.73 degrees too wide. `corrected(26.9915) = 20.2572`, which is
+what the frames either side show.
+
+The rule was written to catch our own output coming back inside one frame, in a
+form the ring had lost track of. It now has to actually be that value: a second
+write is skipped only when it matches what this destination was last given by
+us, within the echo window. A second write carrying a different camera state is
+a different state, and gets corrected.
+
+This is the same movement as everywhere else in this file -- from "when did it
+happen" to "where did it come from".
+
+### Still open: the other flashes at full weight
+
 
 The same session recorded flashes at 11:46:52, 12:57:15, 12:58:35 and 12:58:38,
 all at weight 1.0000 -- settled, not in a ramp, so the explanation above does not
