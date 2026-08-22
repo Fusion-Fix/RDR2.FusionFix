@@ -75,8 +75,22 @@ Three things are documented:
 3. The official FSR 2.0 integration is less temporally stable than the community
    FSR mod on thin geometry such as power lines.
 
-**Point 1 is out of scope.** Swapping the DLL means shipping game files, and
-this repository ships none.
+**Point 1 is not what it first looks like.** The obstacle is not that the DLL is
+old, it is that the Rockstar Games Launcher **overwrites `nvngx_dlss.dll` on
+every launch** with its own copy, so a user who swaps in a newer one loses it
+again. That is why DLSS Swapper does not work with Rockstar Launcher titles at
+all, and why the existing answers are a watcher process (`RDR2_DLSS_Replacer`)
+or DLSSTweaks' DLL override pointing at a file kept outside the game folder.
+
+Shipping a DLL stays out of scope -- this repository ships no game files. But
+**redirecting the load to one the user supplies**, from a path the launcher
+cannot reach, does not ship anything. That is one ini line, `DlssOverride`, and
+it is squarely the kind of thing a FusionFix does.
+
+Suggested in the FusionFix Discord by El Dorado, who says ThirteenAG has already
+solved this with Ultimate ASI Loader. Nothing in UAL's sources answers to
+`dlss` or `nvngx` by name, so **ask him how before building anything** -- the
+mechanism exists and reinventing it would be waste.
 
 **Points 2 and 3 are in scope**, and are the same kind of intervention as
 `NoBloomColorShift` in the GTA IV fix: correct a render parameter the game sets
@@ -117,6 +131,42 @@ format and colour space in both modes and see whether they differ.
 `RadarZoomDelay`, all defaulting to zero there. RDR2 has its own: the press-any-
 key screen, the pause menu fades. Cheap individually, and they accumulate into
 the thing people actually notice about a fix.
+
+## 6. Memory pools
+
+Crashes when the settings are maxed out, reported especially in Saint Denis and
+in certain missions there. Suggested in the FusionFix Discord by Tomasak.
+
+**Two mods cover this, and they are the same family.** `HeapAdjusterRDR2` raises
+the game heap; Nexus mod 1502, *Stutter fix*, raises the memory pools used for
+texture streaming.
+
+**The heap side is fifteen lines of real work.** The whole mod is one signature,
+one read, one write:
+
+```
+75 ? 41 B1 01 45 33 C0 BA ? ? ? ? 49 8B CE      + 9  ->  the imm32 of `mov edx, size`
+```
+
+It reads the value there, and writes a larger one. The vanilla figure is
+**692 MiB on 1.0.1491.50** -- the exact build this project targets -- and the mod
+defaults to 1400 MiB.
+
+**One constraint decides whether this fits us at all.** The patch has to land
+before the allocation happens; the mod does it from `DllMain`. This plugin's
+worker retries for up to two minutes waiting for Arxan, which is far too late
+for a value the game reads once at startup. So this feature needs an early,
+one-shot patch on its own path -- which is the same problem Sergey's `callbacks`
+solves, and an argument for settling that question first.
+
+Worth knowing before promising anything: on GTA V, exhausting the heap crashes.
+On RDR2 it appears to shift spawn priorities instead, so raising it may change
+what spawns rather than only preventing a crash. That wants measuring, not
+assuming.
+
+**Licence.** `HeapAdjusterRDR2` is GPL-3 and this repository is MIT. The
+signature above is a description of the game's bytes and not the mod's work, but
+the code must be written here rather than copied, and the finding credited.
 
 ## Deliberately not on this list
 
