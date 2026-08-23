@@ -195,6 +195,41 @@ way, and both were about knowing rather than coding:
   mount after content packs, and only the running game can say which copy is
   last. A file search answers a different question.
 
+## 8. The timer "Message" bug -- measured, and out of reach for now
+
+Suggested by Tomasak, after the sack animation worked. The Nexus mod *Timer
+'Message' Bug Fix* repairs something a Blood Money update broke, and the file is
+`core/countdown_timer.ymt` in `data/ui/widgets.rpf`.
+
+**The mechanism is not the one the sack fix uses.** `update_4.rpf` is not a DLC
+pack with a `content.xml` listing individual files -- it is a patch archive laid
+over the base file system, and nothing about `widgets.rpf` passes through the
+resolver this plugin hooks. A full memory dump of every content source in one
+boot contains no mention of it. Nor is there an anchor to work from:
+`countdown_timer`, `widgets` and `data/ui/widgets` do not exist as text anywhere
+in `RDR2.exe`.
+
+**And the archive cannot be swapped wholesale.** Both copies were extracted and
+compared on 2026-08-23:
+
+| | `data_0.rpf` | `update_4.rpf` |
+|---|---|---|
+| files | 401 | 457 |
+| in common | 320, of which **202 differ** | |
+| only on one side | 81 | 137 |
+
+The update is a rework of the entire widget set -- weapon wheels, satchel, pause
+menu, shops, settings, leaderboards -- plus 137 files the base game does not have
+at all. Pointing the archive at the base copy would revert 202 files and delete
+137. The claim that only `countdown_timer.ymt` differs was wrong by two orders of
+magnitude, and checking it cost five minutes.
+
+**What it would actually take:** replacing one file inside a nested archive at
+runtime, which means a general file-level redirect sitting on the path every file
+open takes. That is a much bigger and hotter thing than the entry rewrite in
+`datafiles.cpp`, and the payoff is one cosmetic bug that an existing LML mod
+already fixes. Not next.
+
 ## Deliberately not on this list
 
 **The Vulkan + Resizable BAR video memory leak** and **pipeline cache stutter**
