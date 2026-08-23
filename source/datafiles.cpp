@@ -2,6 +2,9 @@
 
 #include <windows.h>
 
+#include <MinHook.h>
+
+#include <atomic>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -12,147 +15,210 @@
 namespace datafiles {
 namespace {
 
-// The literals the content pack code has to compare against.
+// The function that resolves every filename in a parsed content.xml.
 //
-// Only "setup2.xml" is readable in RDR2.exe on disk -- it sits in .rdata at RVA
-// 0x3441028, outside anything Arxan encrypts. The rest are looked for at runtime
-// because that is when the image is whole. Whichever exist get their references
-// resolved; whichever do not are worth knowing about too, since it means the
-// game works from hashes there and a name will never be findable as text.
-constexpr const char* kLiterals[] = {
-    "setup2.xml",
-    "content.xml",
-    "filesToEnable",
-    "changeSetName",
-    "contentChangeSets",
-    "contentChangeSetGroups",
-    "dataFiles",
-    "disabledFiles",
-    "RPF_FILE",
-    "CONTENTS_ANIMATION",
-    "CDataFileMgr",
+// A hard offset, like the boot flow's parser and for the same reason: RDR2 is
+// Arxan-packed, so a signature cannot be written honestly from one build. The
+// version is checked and the hook stays out if it does not match.
+constexpr std::uintptr_t kResolveFileNames = 0xE3BAB4;
+constexpr const char* kKnownVersion = "1.0.1491.50";
+
+using ResolveFn = void (*)(void*, void*);
+ResolveFn g_original = nullptr;
+
+// What each setting declines.
+//
+// Both spellings are matched: the hook runs after the original, so names are
+// normally rewritten by then, but a name that did not match the rewriter's
+// prefix is left as authored.
+struct Decline {
+    const char* resolved;
+    const char* authored;
+    const char* why;
 };
 
-// Every offset in `region` where `text` appears, including the terminator so a
-// substring of a longer string does not count.
-std::vector<std::uintptr_t> find_text(const mem::Region& region, const char* text) {
-    std::vector<std::uintptr_t> hits;
-    const std::size_t len = std::strlen(text) + 1;  // with the NUL
-    for (const mem::Region& part : mem::readable_subranges(region)) {
-        if (part.size < len) {
-            continue;
-        }
-        const char* first = reinterpret_cast<const char*>(part.base);
-        const char* last = first + (part.size - len);
-        for (const char* p = first; p <= last; ++p) {
-            if (*p == text[0] && std::memcmp(p, text, len) == 0) {
-                hits.push_back(reinterpret_cast<std::uintptr_t>(p));
-            }
-        }
+std::vector<Decline> g_declines;
+
+// content.xml, as the resolver walks it. Recovered from that function's loop
+// bounds -- see docs/research/README.md.
+constexpr std::size_t kChangeSets = 0x10;      // pointer; u16 count at +8
+constexpr std::size_t kChangeSetStride = 0x90;
+constexpr std::size_t kListsInChangeSet[] = {0x10, 0x20, 0x30};
+constexpr std::size_t kTopLevelLists[] = {0x20, 0x30, 0x40};
+constexpr std::size_t kEntryStride = 0x10;     // char* at +0, u16 at +8
+
+std::atomic<unsigned long long> g_removed{0};
+
+template <typename T>
+bool read(std::uintptr_t address, T& out) {
+    __try {
+        std::memcpy(&out, reinterpret_cast<const void*>(address), sizeof(T));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
-    return hits;
 }
 
-// `lea reg, [rip+disp32]` pointing at `target`.
+// Copies a NUL-terminated string out of the game's memory.
 //
-// This is how a string address is handed to a function, and it is the one form
-// worth decoding by hand: REX.W, opcode 8D, and a modrm whose mod/rm select
-// RIP-relative addressing. Seven bytes, no disassembler needed.
-std::vector<std::uintptr_t> find_lea_references(const mem::Region& code, std::uintptr_t target) {
-    std::vector<std::uintptr_t> refs;
-    for (const mem::Region& part : mem::readable_subranges(code)) {
-        if (part.size < 7) {
-            continue;
+// Deliberately free of anything with a destructor: MSVC will not compile __try
+// in a function that needs unwinding, and the guard is the point here -- the
+// pointer comes from a structure whose layout we inferred.
+bool copy_text(std::uintptr_t text, char* out, std::size_t capacity) {
+    __try {
+        const char* source = reinterpret_cast<const char*>(text);
+        std::size_t i = 0;
+        for (; i + 1 < capacity && source[i] != 0; ++i) {
+            out[i] = source[i];
         }
-        const auto* bytes = reinterpret_cast<const std::uint8_t*>(part.base);
-        for (std::size_t i = 0; i + 7 <= part.size; ++i) {
-            if ((bytes[i] & 0xF8) != 0x48 || bytes[i + 1] != 0x8D) {
-                continue;
-            }
-            if ((bytes[i + 2] & 0xC7) != 0x05) {
-                continue;
-            }
-            std::int32_t disp = 0;
-            std::memcpy(&disp, bytes + i + 3, sizeof(disp));
-            const std::uintptr_t insn = part.base + i;
-            if (insn + 7 + static_cast<std::intptr_t>(disp) == target) {
-                refs.push_back(insn);
-            }
-        }
+        out[i] = 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
-    return refs;
 }
 
-DWORD WINAPI thread(LPVOID) {
-    logger::info("=== datafiles hunt ===");
-
-    const mem::Region module = mem::main_module();
-    if (!module) {
-        logger::info("datafiles: no main module");
-        return 0;
+// The entry's filename, or an empty string if it cannot be read.
+std::string entry_name(std::uintptr_t entry) {
+    std::uintptr_t text = 0;
+    if (!read(entry, text) || text == 0) {
+        return {};
     }
-    const auto sections = mem::executable_sections(module);
-    logger::info("datafiles: module at 0x{:016X}, {:.1f} MB, {} executable section(s)",
-                 module.base, static_cast<double>(module.size) / (1024.0 * 1024.0),
-                 sections.size());
+    char buffer[512]{};
+    if (!copy_text(text, buffer, sizeof(buffer))) {
+        return {};
+    }
+    return std::string(buffer);
+}
 
-    // Rounds, because Arxan decrypts as the game runs and a literal that is
-    // absent now may be present in a minute.
-    constexpr int kRounds = 12;
-    constexpr DWORD kRoundDelayMs = 10000;
+const Decline* declined(const std::string& name) {
+    for (const Decline& decline : g_declines) {
+        if (name == decline.resolved || name == decline.authored) {
+            return &decline;
+        }
+    }
+    return nullptr;
+}
 
-    bool reported[std::size(kLiterals)] = {};
+// Takes one entry out of a list: shift the tail down, then shorten the count.
+//
+// The string itself is left alone. Freeing memory this plugin did not allocate
+// would be the one way to turn a tidy omission into a crash.
+bool remove_at(std::uintptr_t array_field, std::uint16_t count, std::uint16_t index) {
+    std::uintptr_t first = 0;
+    if (!read(array_field, first) || first == 0 || index >= count) {
+        return false;
+    }
+    __try {
+        const std::size_t tail = static_cast<std::size_t>(count - index - 1) * kEntryStride;
+        if (tail > 0) {
+            std::memmove(reinterpret_cast<void*>(first + static_cast<std::size_t>(index) * kEntryStride),
+                         reinterpret_cast<const void*>(first + static_cast<std::size_t>(index + 1) * kEntryStride),
+                         tail);
+        }
+        const std::uint16_t shorter = static_cast<std::uint16_t>(count - 1);
+        std::memcpy(reinterpret_cast<void*>(array_field + 8), &shorter, sizeof(shorter));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 
-    for (int round = 1; round <= kRounds; ++round) {
-        int found_this_round = 0;
-        for (std::size_t i = 0; i < std::size(kLiterals); ++i) {
-            if (reported[i]) {
-                continue;
-            }
-            const auto hits = find_text(module, kLiterals[i]);
-            if (hits.empty()) {
-                continue;
-            }
-            reported[i] = true;
-            ++found_this_round;
-            logger::info("datafiles: \"{}\" at {} address(es)", kLiterals[i], hits.size());
-            for (std::uintptr_t hit : hits) {
-                logger::info("datafiles:   string  +0x{:X}", hit - module.base);
-                std::size_t total = 0;
-                for (const mem::NamedRegion& section : sections) {
-                    for (std::uintptr_t ref : find_lea_references(section.region, hit)) {
-                        logger::info("datafiles:     lea   +0x{:X}   ({})", ref - module.base,
-                                     section.name);
-                        ++total;
-                    }
+// Walks one list and removes whatever this plugin was told to decline.
+void sweep(std::uintptr_t array_field, const char* where) {
+    std::uintptr_t first = 0;
+    std::uint16_t count = 0;
+    if (!read(array_field, first) || !read(array_field + 8, count) || first == 0 || count == 0) {
+        return;
+    }
+    if (count > 4096) {
+        return;  // not a list we understand; leave it alone
+    }
+
+    for (std::uint16_t i = 0; i < count;) {
+        const std::string name = entry_name(first + static_cast<std::size_t>(i) * kEntryStride);
+        const Decline* hit = declined(name);
+        if (hit == nullptr) {
+            ++i;
+            continue;
+        }
+        logger::info("datafiles: {} [{}] \"{}\"", where, i, name);
+        if (!remove_at(array_field, count, i)) {
+            logger::info("datafiles:   could not remove it -- leaving the list untouched");
+            return;
+        }
+        logger::info("datafiles:   removed -- {}", hit->why);
+        g_removed.fetch_add(1, std::memory_order_relaxed);
+        --count;
+        if (!read(array_field, first)) {
+            return;
+        }
+    }
+}
+
+void resolve_detour(void* content, void* setup) {
+    g_original(content, setup);
+
+    if (g_declines.empty() || content == nullptr) {
+        return;
+    }
+
+    const auto base = reinterpret_cast<std::uintptr_t>(content);
+    __try {
+        for (std::size_t offset : kTopLevelLists) {
+            sweep(base + offset, "data file");
+        }
+
+        std::uintptr_t sets = 0;
+        std::uint16_t set_count = 0;
+        if (read(base + kChangeSets, sets) && read(base + kChangeSets + 8, set_count) &&
+            sets != 0 && set_count <= 4096) {
+            for (std::uint16_t i = 0; i < set_count; ++i) {
+                const std::uintptr_t record = sets + static_cast<std::size_t>(i) * kChangeSetStride;
+                for (std::size_t offset : kListsInChangeSet) {
+                    sweep(record + offset, "change set entry");
                 }
-                if (total == 0) {
-                    logger::info("datafiles:     no lea reaches it yet -- still encrypted, or"
-                                 " it is reached some other way");
-                }
             }
         }
-        if (found_this_round == 0) {
-            logger::info("datafiles: round {} added nothing", round);
-        }
-        Sleep(kRoundDelayMs);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        logger::info("datafiles: fault while sweeping -- the layout is not what was expected");
     }
-
-    logger::info("datafiles: missing after {} rounds:", kRounds);
-    for (std::size_t i = 0; i < std::size(kLiterals); ++i) {
-        if (!reported[i]) {
-            logger::info("datafiles:   \"{}\"", kLiterals[i]);
-        }
-    }
-    logger::info("=== datafiles hunt done ===");
-    return 0;
 }
 
 }  // namespace
 
-void hunt(std::uintptr_t, unsigned int) {
-    if (HANDLE handle = CreateThread(nullptr, 0, thread, nullptr, 0, nullptr)) {
-        CloseHandle(handle);
+void init(std::uintptr_t module_base, bool restore_sack_animation) {
+    g_declines.clear();
+
+    if (restore_sack_animation) {
+        g_declines.push_back(
+            {"dlc_content_extra_platform:/anim/ingame/clip_amb_wander.rpf",
+             "dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf",
+             "the base game's sack carry animation stands"});
+    }
+
+    if (g_declines.empty()) {
+        return;
+    }
+
+    const std::string version = mem::main_module_version();
+    if (version != kKnownVersion) {
+        logger::info("datafiles: RDR2.exe is {} and the resolver's address is only known for {}"
+                     " -- not hooking",
+                     version.empty() ? "<unknown>" : version, kKnownVersion);
+        return;
+    }
+
+    auto* target = reinterpret_cast<void*>(module_base + kResolveFileNames);
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&resolve_detour),
+                      reinterpret_cast<void**>(&g_original)) != MH_OK ||
+        MH_EnableHook(target) != MH_OK) {
+        logger::info("datafiles: hooking the filename resolver failed");
+        return;
+    }
+    logger::info("datafiles: resolver hooked, {} file(s) will be declined", g_declines.size());
+    for (const Decline& decline : g_declines) {
+        logger::info("datafiles:   {}", decline.resolved);
     }
 }
 

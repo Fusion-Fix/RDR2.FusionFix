@@ -116,11 +116,11 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
                 settings.skip_intro = parsed;
                 logger::info("config:   SkipIntro = {}", parsed ? "true" : "false");
             }
-        } else if (key == "huntdatafiles") {
+        } else if (key == "restoresackanimation") {
             bool parsed = false;
             if (parse_bool(value, parsed)) {
-                settings.hunt_data_files = parsed;
-                logger::info("config:   HuntDataFiles = {}", parsed ? "true" : "false");
+                settings.restore_sack_animation = parsed;
+                logger::info("config:   RestoreSackAnimation = {}", parsed ? "true" : "false");
             }
         } else if (key == "dumpbootflow") {
             bool parsed = false;
