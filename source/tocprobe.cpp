@@ -133,7 +133,30 @@ std::string text_at(std::uintptr_t address) {
     return std::string(buffer, i);
 }
 
-// Everything around one pointer, read as qwords.
+// Does anything reachable from `object` lead to the placeholder?
+//
+// One level only. The binding record holds the path; the text lives in the
+// element the binding belongs to, so the element is behind one of the pointers
+// sitting next to it.
+std::string peek_for_text(std::uintptr_t object) {
+    char block[128]{};
+    if (!copy_window(object, block, sizeof(block))) {
+        return {};
+    }
+    for (std::size_t i = 0; i + 8 <= sizeof(block); i += 8) {
+        std::uintptr_t value = 0;
+        std::memcpy(&value, block + i, sizeof(value));
+        const std::string text = text_at(value);
+        if (text == "Message" || text == "12:34" || text == "HUD_SCORE_LABEL") {
+            return text + " at +" + std::to_string(i);
+        }
+    }
+    return {};
+}
+
+// Everything around one pointer, read as qwords -- strings and plain pointers
+// alike. The previous run printed only the neighbours that led to text, which
+// hid exactly the ones that lead to objects.
 void owner(std::uintptr_t at, std::uintptr_t name) {
     logger::info("tocprobe:   owner candidate: pointer at 0x{:016X}", at);
     for (std::ptrdiff_t offset = -kAround; offset <= kAround; offset += 8) {
@@ -148,12 +171,23 @@ void owner(std::uintptr_t at, std::uintptr_t name) {
             logger::info("tocprobe:     {:+5}  -> the name itself", offset);
             continue;
         }
+        if (value == 0) {
+            continue;
+        }
         const std::string text = text_at(value);
         if (!text.empty()) {
             const bool placeholder = text == "Message" || text == "12:34";
             logger::info("tocprobe:     {:+5}  -> \"{}\"{}", offset, text,
                          placeholder ? "   <-- the placeholder" : "");
+            continue;
         }
+        // Not text. If it looks like a heap address, follow it one step.
+        if (value < 0x10000 || value > 0x7FFFFFFFFFFFull) {
+            continue;
+        }
+        const std::string found = peek_for_text(value);
+        logger::info("tocprobe:     {:+5}  -> 0x{:016X}{}", offset, value,
+                     found.empty() ? "" : ("   holds " + found));
     }
 }
 
