@@ -31,13 +31,18 @@ ResolveFn g_original = nullptr;
 // Both spellings are matched: the hook runs after the original, so names are
 // normally rewritten by then, but a name that did not match the rewriter's
 // prefix is left as authored.
-struct Decline {
-    const char* resolved;
-    const char* authored;
+// A DLC entry, and the base game's own copy of the same archive.
+//
+// The pack's entry is pointed at the base file instead of being taken off the
+// list. Removing it was tried first and broke the load outright: something holds
+// positions into these arrays, so shortening one is not survivable.
+struct Redirect {
+    const char* from;  // as it reads once %PLATFORM% has been resolved
+    const char* to;    // the base game's device path for the same archive
     const char* why;
 };
 
-std::vector<Decline> g_declines;
+std::vector<Redirect> g_redirects;
 
 // content.xml, as the resolver walks it. Recovered from that function's loop
 // bounds -- see docs/research/README.md.
@@ -89,13 +94,40 @@ std::string entry_name(std::uintptr_t entry) {
     return std::string(buffer);
 }
 
-const Decline* declined(const std::string& name) {
-    for (const Decline& decline : g_declines) {
-        if (name == decline.resolved || name == decline.authored) {
-            return &decline;
+const Redirect* redirect_for(const std::string& name) {
+    for (const Redirect& redirect : g_redirects) {
+        if (name == redirect.from) {
+            return &redirect;
         }
     }
     return nullptr;
+}
+
+// Overwrites the entry's filename in place.
+//
+// The string object is RAGE's atString: `char*` at +0, `u16` length at +8,
+// `u16` capacity at +0x0A. `FUN_7ff6776b6714` is where that was read off. A
+// shorter replacement therefore needs no allocation -- write the bytes, add the
+// terminator, correct the length, leave the capacity alone.
+bool rewrite_entry(std::uintptr_t entry, const char* text) {
+    std::uintptr_t data = 0;
+    std::uint16_t length = 0;
+    std::uint16_t capacity = 0;
+    if (!read(entry, data) || !read(entry + 8, length) || !read(entry + 10, capacity)) {
+        return false;
+    }
+    const std::size_t wanted = std::strlen(text);
+    if (data == 0 || wanted + 1 > capacity) {
+        return false;  // would have to reallocate, which is not ours to do
+    }
+    __try {
+        std::memcpy(reinterpret_cast<void*>(data), text, wanted + 1);
+        const auto shorter = static_cast<std::uint16_t>(wanted);
+        std::memcpy(reinterpret_cast<void*>(entry + 8), &shorter, sizeof(shorter));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 // Reports one list, entry by entry.
@@ -108,7 +140,7 @@ const Decline* declined(const std::string& name) {
 // and something evidently holds positions into these lists.
 //
 // So: read everything, change nothing, until the structure is actually known.
-void report(std::uintptr_t array_field, const char* where, std::size_t which) {
+void sweep(std::uintptr_t array_field) {
     std::uintptr_t first = 0;
     std::uint16_t count = 0;
     if (!read(array_field, first) || !read(array_field + 8, count)) {
@@ -117,61 +149,61 @@ void report(std::uintptr_t array_field, const char* where, std::size_t which) {
     if (first == 0 || count == 0 || count > 4096) {
         return;
     }
-    logger::info("datafiles: {} +0x{:X}: {} entr(ies)", where, which, count);
     for (std::uint16_t i = 0; i < count; ++i) {
         const std::string name = entry_name(first + static_cast<std::size_t>(i) * kEntryStride);
         if (name.empty()) {
             continue;
         }
-        const bool interesting = declined(name) != nullptr;
-        logger::info("datafiles:   [{:3}] {}{}", i, name, interesting ? "   <-- the one in question" : "");
+        const Redirect* redirect = redirect_for(name);
+        if (redirect == nullptr) {
+            continue;
+        }
+        const std::uintptr_t entry = first + static_cast<std::size_t>(i) * kEntryStride;
+        logger::info("datafiles: [{}] {}", i, name);
+        if (rewrite_entry(entry, redirect->to)) {
+            logger::info("datafiles:   -> {}   ({})", redirect->to, redirect->why);
+        } else {
+            logger::info("datafiles:   could not rewrite it -- left as it was");
+        }
     }
 }
 
 void resolve_detour(void* content, void* setup) {
     g_original(content, setup);
 
-    if (g_declines.empty() || content == nullptr) {
+    if (g_redirects.empty() || content == nullptr) {
         return;
     }
 
     const auto base = reinterpret_cast<std::uintptr_t>(content);
-    logger::info("=== datafiles: content at 0x{:016X} ===", base);
     __try {
         for (std::size_t offset : kTopLevelLists) {
-            report(base + offset, "list", offset);
+            sweep(base + offset);
         }
 
         std::uintptr_t sets = 0;
         std::uint16_t set_count = 0;
         if (read(base + kChangeSets, sets) && read(base + kChangeSets + 8, set_count) &&
             sets != 0 && set_count <= 4096) {
-            logger::info("datafiles: +0x{:X}: {} record(s) of 0x{:X}", kChangeSets, set_count,
-                         kChangeSetStride);
             for (std::uint16_t i = 0; i < set_count; ++i) {
                 const std::uintptr_t record = sets + static_cast<std::size_t>(i) * kChangeSetStride;
-                logger::info("datafiles: record {} at 0x{:016X}", i, record);
                 for (std::size_t offset : kListsInChangeSet) {
-                    report(record + offset, "  record list", offset);
+                    sweep(record + offset);
                 }
             }
-        } else {
-            logger::info("datafiles: +0x{:X} is not a list of records", kChangeSets);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         logger::info("datafiles: fault while reading -- the layout is not what was expected");
     }
-    logger::info("=== datafiles: end of content ===");
 }
 
 }  // namespace
 
 void init(std::uintptr_t module_base) {
-    g_declines.clear();
-    g_declines.push_back(
-        {"dlc_content_extra_platform:/anim/ingame/clip_amb_wander.rpf",
-         "dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf",
-         "the base game's sack carry animation stands"});
+    g_redirects.clear();
+    g_redirects.push_back({"dlc_content_extra_platform:/anim/ingame/clip_amb_wander.rpf",
+                           "platform:/anim/ingame/clip_amb_wander.rpf",
+                           "the base game's sack carry animation stands"});
 
     const std::string version = mem::main_module_version();
     if (version != kKnownVersion) {
@@ -188,9 +220,10 @@ void init(std::uintptr_t module_base) {
         logger::info("datafiles: hooking the filename resolver failed");
         return;
     }
-    logger::info("datafiles: resolver hooked, {} file(s) will be declined", g_declines.size());
-    for (const Decline& decline : g_declines) {
-        logger::info("datafiles:   {}", decline.resolved);
+    logger::info("datafiles: resolver hooked, {} redirect(s)", g_redirects.size());
+    for (const Redirect& redirect : g_redirects) {
+        logger::info("datafiles:   {}", redirect.from);
+        logger::info("datafiles:     -> {}", redirect.to);
     }
 }
 
