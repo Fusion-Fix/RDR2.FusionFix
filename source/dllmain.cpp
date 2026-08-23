@@ -522,10 +522,11 @@ DWORD WINAPI worker(LPVOID) {
 
     datafiles::init(module.base);
 
-    // Diagnostic, off unless asked for. The delay is so the UI has been up for a
-    // while: a nested archive is mounted when something needs it, not at boot.
+    // Diagnostic, off unless asked for. It waits for F10 rather than a clock:
+    // the widget is parsed when the game first needs it, and only the player can
+    // tell when that has happened.
     if (config::current().probe_rpf_names) {
-        tocprobe::run(90 * 1000);
+        tocprobe::run(20 * 1000);
     }
 
     if (const std::uintptr_t anchor = scan_until_found(module); anchor != 0) {

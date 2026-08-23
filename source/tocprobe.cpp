@@ -228,9 +228,32 @@ bool scan_region(std::uintptr_t base, SIZE_T size, std::uintptr_t& hit, int& whi
     return false;
 }
 
+// Waits for a key rather than for a clock.
+//
+// The widget is parsed when the game first needs it, and a timed scan finished
+// four minutes before the player managed to get a countdown on screen. A key
+// puts the moment in the hands of whoever can see the screen.
+bool wait_for_key() {
+    constexpr int kKey = VK_F10;
+    constexpr DWORD kGiveUpMs = 30u * 60u * 1000u;
+    logger::info("tocprobe: press F10 with the timer on screen to scan");
+    const DWORD started = GetTickCount();
+    while (GetTickCount() - started < kGiveUpMs) {
+        if ((GetAsyncKeyState(kKey) & 0x8000) != 0) {
+            return true;
+        }
+        Sleep(100);
+    }
+    logger::info("tocprobe: no key in half an hour, giving up");
+    return false;
+}
+
 DWORD WINAPI thread(LPVOID parameter) {
     const auto delay_ms = static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(parameter));
     Sleep(delay_ms);
+    if (!wait_for_key()) {
+        return 0;
+    }
 
     logger::info("=== tocprobe: scanning for {} names ===", needles().size());
     const std::size_t len = 4;
