@@ -179,18 +179,28 @@ an asset shipped in a title update replaces the one from the base game. If the
 update's version is the broken one, refusing to register that single entry hands
 the original back, and nothing on disk changes.
 
-**The case.** *Corn Sack Fix* on Nexus repairs the physics of the corn, coal and
-sugar sacks, which behave absurdly while being carried during camp chores and at
-Beecher's Hope. It ships through Lenny's Mod Loader, so it works by replacing the
-asset.
+**The case, and it is already located.** The asset is an animation clip
+dictionary, not physics -- what the Nexus page calls sacks defying physics is the
+carry animation. Tomasak found it in OpenIV, present twice:
 
-**What makes this worth checking before anything else:** if the mod's file is
-simply the older version extracted from an earlier packfile, the hypothesis is
-proven and blocking the override is equivalent -- without LML, without
-ScriptHook, without touching a file. If the author edited the asset by hand,
-there is no original to fall back to and the idea collapses for this case. Those
-two are told apart by comparing the mod's file against the ones in the base and
-update archives in OpenIV. Half an hour, and it decides everything that follows.
+| | path |
+|---|---|
+| original | `anim_0.rpfnim\ingame\clip_amb_wander.rpf` |
+| override | `x64\dlcpacks\dlc_content_extra\dlc.rpfdnim\ingame\clip_amb_wander.rpf` |
+
+Both hold `amb_wander@code_human_sack_wander@male_a@walk.ycd`, both 16 KB, both
+resource version 58. DLC packs mount later, so the second one wins.
+
+**The check that settles it.** Extract both and compare them byte for byte. Same
+size and same version prove nothing on their own. If they differ, the DLC pack
+demonstrably carries a different animation, and refusing that one entry is
+equivalent to what the existing mod achieves by replacing it -- without Lenny's
+Mod Loader, without ScriptHook, without touching a file.
+
+**And one question before any hook is written:** whether the DLC's
+`clip_amb_wander.rpf` holds only this clip or others as well. Blocking the whole
+nested archive would take any intended changes with it; declining the single
+entry would not. That decides how fine-grained the hook has to be.
 
 **Why it would be worth more than one sack.** The feature is not "fix the corn
 sack", it is "decline an asset a title update introduced". Every regression of
