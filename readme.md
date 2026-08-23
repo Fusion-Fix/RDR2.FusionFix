@@ -172,6 +172,25 @@ Only on game version 1.0.1491.50. On any other build the option does nothing.
 [How it works](docs/research/README.md)
 </details>
 
+### Animations
+
+<details>
+<summary><b>Sacks behave strangely while being carried</b> — the original animation is restored</summary>
+
+Carrying a sack during camp chores or at Beecher's Hope looks wrong: the sack
+jumps between standing still and moving. The game shipped a working animation and
+a later content pack replaced it with one that does not.
+
+Nothing is removed and no file is touched. The pack still loads its archive -- it
+is simply pointed at the copy the base game already has, so the original
+animation is the one that plays.
+
+No setting. A broken animation is a defect, not a preference.
+
+Only on game version 1.0.1491.50.
+[How it was found](docs/research/README.md)
+</details>
+
 ## Known limits
 
 A single frame can go uncorrected at a camera cut, most visible when the two

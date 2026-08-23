@@ -169,104 +169,31 @@ no incompatibility to work around. The code should still be written here rather
 than pasted -- the signature is a description of the game's bytes, and the rest
 is fifteen lines -- and the finding credited either way.
 
-## 7. Refusing an asset from update.rpf or a DLC pack
+## 7. Refusing an asset a DLC pack overrode -- done, and generalisable
 
 Suggested in the FusionFix Discord by Tomasak, with the corn sack as the case in
-point.
+point. It shipped on 2026-08-23; the full record of how, including two wrong
+turns, is in [research/README.md](research/README.md).
 
-**The mechanism is real.** In RAGE the later packfile shadows the earlier one, so
-an asset shipped in a title update replaces the one from the base game. If the
-update's version is the broken one, refusing to register that single entry hands
-the original back, and nothing on disk changes.
+The short version: `dlc_content_extra` overrides the base game's sack carry
+animation, and the pack's entry for that archive is now pointed at the base
+game's own copy instead. Nothing is removed, nothing is denied, and no file is
+touched.
 
-**The case, and it is already located.** The asset is an animation clip
-dictionary, not physics -- what the Nexus page calls sacks defying physics is the
-carry animation. Tomasak found it in OpenIV, present twice:
+**What generalises.** The hook sits at the one function every DLC filename passes
+through, and the redirect table it consults is a list. Adding an entry to that
+list is now the whole cost of undoing another override of this shape -- one line,
+provided somebody has established which pack actually wins.
 
-| | path |
-|---|---|
-| original | `anim_0.rpf\anim\ingame\clip_amb_wander.rpf` |
-| override | `x64\dlcpacks\dlc_content_extra\dlc.rpf\x64\anim\ingame\clip_amb_wander.rpf` |
+**What that costs, and it is the expensive part.** Two things went wrong on the
+way, and both were about knowing rather than coding:
 
-Both hold `amb_wander@code_human_sack_wander@male_a@walk.ycd`, both 16 KB, both
-resource version 58. DLC packs mount later, so the second one wins.
-
-**Checked on 2026-08-23, and the premise holds.** The two files are not the same:
-
-| | size | sha256 |
-|---|---|---|
-| `anim_0.rpf` | 16704 | `ffb36cbffc9811a2…` |
-| `dlc_content_extra` | 16544 | `dc59853d8575d9d3…` |
-
-Both are `RSC8` resources of version `0x3A` (58, which is what OpenIV reports),
-and their page-layout flags differ as well -- `18 e0 b3 61` against
-`1b e0 f3 60`. So this is not one file compressed twice, it is different content
-with a different memory layout.
-
-The payloads were not unpacked. They are Oodle-compressed, and knowing *how* the
-two animations differ would not change any decision that follows.
-
-**The DLC's `clip_amb_wander.rpf` holds only this one clip.** That collapses the
-awkward case: declining the whole nested archive and declining the single entry
-have the same effect, so the intervention can sit at the coarser and much more
-findable level -- the mount of one nested archive -- instead of needing per-asset
-registration.
-
-Name hashes, for whatever ends up doing the declining:
-
-```
-amb_wander@code_human_sack_wander@male_a@walk  ->  0xE5C896F0
-clip_amb_wander                                ->  0xF0C3C096
-dlc_content_extra                              ->  0xF9D7DA87
-```
-
-**The pack says how it mounts, and it is friendlier than expected.** From
-`setup2.xml` and `content.xml` inside `dlc_content_extra`:
-
-```
-setup2.xml   group INIT_LEVEL_WITH_MAP_UNLOADED
-               -> change set DLC_CONTENT_EXTRA_ANIM
-content.xml  DLC_CONTENT_EXTRA_ANIM / filesToEnable
-               -> dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf
-                  (RPF_FILE, overlay=true, persistent=true, CONTENTS_ANIMATION)
-```
-
-`%PLATFORM%` resolves to `x64` at runtime. `overlay=true` confirms it lays over
-the base file rather than adding anything new.
-
-The part that matters: **every `<Item>` in `content.xml` is declared
-`<disabled value="true"/>`**, and a change set switches it on afterwards through
-`filesToEnable`. Disabled is the shipped state of every one of these files. So
-the intervention is not "deny the game a resource it expects" -- it is
-"don't perform one of the twenty enables in this change set", leaving that file
-in the state the data itself declares by default. Its nineteen siblings are
-unaffected, and the base game's `anim_0.rpf` copy stays authoritative because
-nothing overlays it.
-
-That is a considerably smaller thing than blocking a mount, and it is the same
-shape as the intercept SkipIntro already uses: catch a name on its way through,
-and answer differently.
-
-Hashes the runtime is likely to work with:
-
-```
-dlc_content_extra:/x64/anim/ingame/clip_amb_wander.rpf   ->  0xE782EC27
-dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf -> 0xDFF05327
-DLC_CONTENT_EXTRA_ANIM                                   ->  0xE4662408
-INIT_LEVEL_WITH_MAP_UNLOADED                             ->  0xCAF1A0FB
-```
-
-Blocking the change set itself would be wrong: it carries twenty animation
-files, and only one of them is in question.
-
-**Why it would be worth more than one sack.** The feature is not "fix the corn
-sack", it is "decline an asset a title update introduced". Every regression of
-that shape becomes revertible at runtime, which is this project's whole approach
-applied to data instead of code.
-
-**What it would take.** Hooking asset registration in the streaming system and
-dropping entries by name or hash. Known territory in RAGE modding, unexplored
-here, and it would want a list in the ini rather than a hardcoded name.
+- Removing the entry from the list broke the load outright. Something holds
+  positions into those arrays. Rewriting the name in place changes nothing
+  structural and works.
+- The pack that carries a file is not necessarily the pack that wins. Patch packs
+  mount after content packs, and only the running game can say which copy is
+  last. A file search answers a different question.
 
 ## Deliberately not on this list
 
