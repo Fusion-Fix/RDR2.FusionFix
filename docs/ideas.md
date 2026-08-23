@@ -208,11 +208,35 @@ at all. Pointing the archive at the base copy would revert 202 files and delete
 137. The claim that only `countdown_timer.ymt` differs was wrong by two orders of
 magnitude, and checking it cost five minutes.
 
-**What it would actually take:** replacing one file inside a nested archive at
-runtime, which means a general file-level redirect sitting on the path every file
-open takes. That is a much bigger and hotter thing than the entry rewrite in
-`datafiles.cpp`, and the payoff is one cosmetic bug that an existing LML mod
-already fixes. Not next.
+**One more idea was tried, and measured out.** If an archive's table of contents
+exists in memory once mounted, hiding a single entry there might let the lookup
+fall through to the copy below -- the same kind of edit the sack fix already
+makes, rather than a redirect on the hot path. Four diagnostic runs answered it:
+
+- RDR2's archives are RPF8 (magic `8FPR`) and their TOC is encrypted on disk, so
+  it can only be looked for in memory.
+- Searching for four widget names -- `countdown_timer` plus three the game cannot
+  avoid loading -- covered 2000 MB of private committed memory in 38 seconds and
+  found six hits.
+- The interesting one appears twice, identically: names inline at a 32-byte
+  stride, `countdown_timer` at +0, `money_ammo` at +64, `reticle` at +96.
+  Nothing in the region points into it, and `joaat("countdown_timer")` =
+  `0x75A48961` is not present anywhere in it.
+
+That is a small registry of loaded widgets, not the archive's file table: no
+paths, no extensions, a handful of entries where a TOC would carry 457. Hiding an
+entry there removes a finished widget, not the file that produced it.
+
+**So the remaining route really is a general file-level redirect**, sitting on
+the path every file open takes -- much bigger and hotter than the entry rewrite
+in `datafiles.cpp`, for one cosmetic bug that an existing LML mod already fixes.
+Closed, with the measurement rather than with a guess.
+
+The diagnostic itself is worth keeping in mind: the first version scanned every
+committed region for four long strings and never finished a round. Bounding it to
+private allocations of at most 8 MB, assembling the search terms at runtime so it
+stops finding its own log, and giving it a time budget turned a silence into a
+result.
 
 ## Deliberately not on this list
 
