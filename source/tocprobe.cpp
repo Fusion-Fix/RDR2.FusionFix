@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "log.h"
 
@@ -15,8 +16,20 @@ namespace {
 // The first run found exactly one hit: this plugin's own log buffer, holding the
 // line that announced what it was looking for. The same mistake is already a
 // commit in this project's history.
-const std::string& needle() {
-    static const std::string value = std::string("countdown") + "_" + "timer";
+// Four names from the same archive, three of which the game cannot avoid
+// loading: the reticle, the money and ammo readout, the horse stat meter.
+//
+// This is the point of taking more than one. If none of them is found, the
+// answer is not "the timer was never shown" -- it is that no name table exists
+// as text, and the whole idea of hiding an entry in one is finished. Looking
+// only for the timer could never tell those apart.
+const std::vector<std::string>& needles() {
+    static const std::vector<std::string> value = {
+        std::string("countdown") + "_" + "timer",
+        std::string("horse_stat") + "_" + "meter",
+        std::string("money") + "_" + "ammo",
+        std::string("reticle"),
+    };
     return value;
 }
 
@@ -97,15 +110,28 @@ void neighbourhood(std::uintptr_t hit) {
     }
 }
 
-bool scan_region(std::uintptr_t base, SIZE_T size, const char* needle, std::size_t len,
-                 std::uintptr_t& hit) {
+// One pass over the region, every needle tested at each position. Cheaper than
+// one pass per name, and the first-byte test keeps the common case to a compare.
+bool scan_region(std::uintptr_t base, SIZE_T size, std::uintptr_t& hit, int& which) {
+    const std::vector<std::string>& list = needles();
+    std::size_t shortest = size;
+    for (const std::string& n : list) {
+        shortest = n.size() < shortest ? n.size() : shortest;
+    }
     __try {
         const char* first = reinterpret_cast<const char*>(base);
-        const char* last = first + (size - len);
+        const char* last = first + (size - shortest);
         for (const char* p = first; p <= last; ++p) {
-            if (*p == needle[0] && std::memcmp(p, needle, len) == 0) {
-                hit = reinterpret_cast<std::uintptr_t>(p);
-                return true;
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                const std::string& n = list[i];
+                if (*p != n[0] || static_cast<SIZE_T>(p - first) + n.size() > size) {
+                    continue;
+                }
+                if (std::memcmp(p, n.c_str(), n.size()) == 0) {
+                    hit = reinterpret_cast<std::uintptr_t>(p);
+                    which = static_cast<int>(i);
+                    return true;
+                }
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -117,10 +143,8 @@ DWORD WINAPI thread(LPVOID parameter) {
     const auto delay_ms = static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(parameter));
     Sleep(delay_ms);
 
-    logger::info("=== tocprobe: scanning ===");
-    const std::string& text = needle();
-    const char* kNeedle = text.c_str();
-    const std::size_t len = text.size();
+    logger::info("=== tocprobe: scanning for {} names ===", needles().size());
+    const std::size_t len = 4;
 
     SYSTEM_INFO si{};
     GetSystemInfo(&si);
@@ -152,15 +176,18 @@ DWORD WINAPI thread(LPVOID parameter) {
             ++looked_at;
             bytes += size;
             std::uintptr_t hit = 0;
-            if (scan_region(region, size, kNeedle, len, hit)) {
+            int which = -1;
+            if (scan_region(region, size, hit, which)) {
                 // Our own log buffer holds every name this plugin has printed.
                 if (ours(hit)) {
                     address = region + size;
                     continue;
                 }
                 ++hits;
-                logger::info("tocprobe: hit at 0x{:016X}  (region 0x{:016X}, {} KB, protect 0x{:X})",
-                             hit, region, size / 1024, info.Protect);
+                logger::info("tocprobe: \"{}\" at 0x{:016X}  (region 0x{:016X}, {} KB,"
+                             " protect 0x{:X})",
+                             needles()[static_cast<std::size_t>(which)], hit, region, size / 1024,
+                             info.Protect);
                 neighbourhood(hit);
             }
         }
