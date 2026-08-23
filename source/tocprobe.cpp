@@ -407,20 +407,30 @@ void find_placeholder() {
         if (readable(info) && size <= kMaxRegion && size > 32) {
             buffer.assign(size, 0);
             if (copy_window(region, buffer.data(), buffer.size())) {
-                for (std::size_t i = 0; i + 32 <= buffer.size() && found < 8; i += 8) {
-                    if (std::memcmp(buffer.data() + i, "Message", 8) != 0) {
-                        continue;
-                    }
-                    std::uint64_t length = 0;
-                    std::uint64_t capacity = 0;
-                    std::memcpy(&length, buffer.data() + i + 16, sizeof(length));
-                    std::memcpy(&capacity, buffer.data() + i + 24, sizeof(capacity));
-                    if (length != 7 || capacity != 15) {
+                // Two spellings, byte for byte, wherever they sit.
+                //
+                // The record shape was the wrong question: the hex dump had
+                // UTF-16 in it -- "..n.e.l." -- and "Message" as UTF-16 is 16
+                // bytes with its terminator, one past the fifteen that fit
+                // inline. So it would live behind a pointer after all, as a wide
+                // string no ASCII search could ever have found.
+                //
+                // Both are looked for now, with no assumption about what holds
+                // them. If neither is anywhere in reach, the text is not in
+                // memory in any form this can see, and that is the end of it.
+                static const unsigned char kWide[] = {'M', 0, 'e', 0, 's', 0, 's', 0,
+                                                      'a', 0, 'g', 0, 'e', 0, 0,   0};
+                for (std::size_t i = 0; i + sizeof(kWide) <= buffer.size() && found < 12; ++i) {
+                    const bool wide = std::memcmp(buffer.data() + i, kWide, sizeof(kWide)) == 0;
+                    const bool narrow = !wide && std::memcmp(buffer.data() + i, "Message", 8) == 0;
+                    if (!wide && !narrow) {
                         continue;
                     }
                     ++found;
-                    logger::info("tocprobe:   string record at 0x{:016X}", region + i);
+                    logger::info("tocprobe:   {} \"Message\" at 0x{:016X}",
+                                 wide ? "UTF-16" : "ASCII", region + i);
                     raw(region + i);
+                    i += sizeof(kWide);
                 }
             }
         }
