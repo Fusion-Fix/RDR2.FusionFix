@@ -70,12 +70,18 @@ constexpr Substitution kIntroSubstitutions[] = {
 // four into `landing_camera_fader`, two more into `set_feedback_context`, then
 // one into `sp_menu`.
 //
-// So the swap happens later instead. `sp_menu` and `launch_sp` are parsed one
-// after the other from the same node, which is not an inference: it is what the
-// log shows when a player clicks Story. The landing page still does its camera
-// and feed setup; only the menu itself is stepped over.
+// `sp_menu` -> `launch_sp` black screened too, but differently: the menu's tab
+// bar drew and the rest stayed empty, so the landing page had run and only the
+// transition out of it failed. That is what finally pinned the path semantics
+// down.
+//
+// A bare name is a *child* of the current node, not a sibling. In the run that
+// worked, `sp_menu` was followed and `launch_sp` was parsed afterwards -- from
+// inside `sp_menu`. Seen from the node that asks for `sp_menu`, the target is
+// therefore one level further down. The dotted paths agree: `^.^.x.y.z.w` goes
+// up two and down four, `set_feedback_context.from_...` goes down two.
 constexpr Substitution kMenuSubstitutions[] = {
-    {"sp_menu", "launch_sp"},
+    {"sp_menu", "sp_menu.launch_sp"},
 };
 
 // What is actually active, assembled from the settings.
