@@ -7,28 +7,12 @@ actually known about each and what the cheapest next step is.
 Nothing here is a commitment. The point of writing it down is that the cheap
 experiment is usually obvious once the idea is stated, and forgotten otherwise.
 
-## 1. SkipMainMenu
+## 1. SkipMainMenu -- done
 
-Skip the main menu as well as the startup screens, landing in story mode.
-
-**Why it is close.** The reference mods (*Intro and Main Menu Screens Skip*,
-*Main and Legal Menu Skip*) replace `boot_launcher_flow.ymt`, exactly like the
-SkipIntro reference did. This plugin does not replace the file -- it hooks the
-path parser and substitutes the target of a link, and the table currently holds
-two entries. The main menu is another node in the same flow. If a link leads to
-it, a third entry is the whole feature.
-
-**What is missing.** The node's name. The research notes follow the flow as far
-as `wait_for_profile` and stop there.
-
-**Cheapest next step.** `bootflow.cpp` already has the instrument: the
-`log_paths` mode prints every path the parser sees. One start with it on, played
-through to the main menu, and the names are in the log.
-
-**Known trap.** The reference mod's own description says the screen stays black
-after the skip until Social Club finishes signing in. This project hit that
-black screen twice while SkipIntro was being built. It is a known shape, not a
-new mystery.
+Shipped on 2026-08-23 as one more entry in the boot flow substitution table,
+exactly as this entry predicted. The record, including the two failed targets
+and the path semantics they finally settled, is in
+[research/README.md](research/README.md).
 
 ## 2. Framerate-dependent physics
 

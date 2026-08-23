@@ -172,6 +172,21 @@ Only on game version 1.0.1491.50. On any other build the option does nothing.
 [How it works](docs/research/README.md)
 </details>
 
+<details>
+<summary><b>The main menu</b> — skippable too, straight into the story</summary>
+
+```ini
+[MAIN]
+SkipMainMenu = 1
+```
+
+The game goes to the story without waiting at the menu. The menu is visible for
+a moment on the way through, the way it would be if someone confirmed it for
+you. Off by default.
+
+Only on game version 1.0.1491.50.
+</details>
+
 ### Animations
 
 <details>

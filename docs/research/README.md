@@ -625,3 +625,32 @@ name it.
 The known trap applies here too. SkipIntro landed on a black screen twice before
 the right target was found, because a node that exists in the file is not
 necessarily reachable at the moment the flow is redirected.
+
+### SkipMainMenu, and what the path syntax actually means
+
+Three attempts, and the two failures are what taught us the syntax:
+
+| substitution | result |
+|---|---|
+| `landing_page_mp_or_sp` -> `launch_sp` | black screen; the log stops at the substitution |
+| `sp_menu` -> `launch_sp` | the menu's tab bar draws, nothing else; the log stops |
+| `sp_menu` -> `sp_menu.launch_sp` | **works** |
+
+The second failure was the informative one. The landing page had run -- its
+scenery drew -- and only the step out of it failed, which narrowed the fault to
+one transition.
+
+**A bare name descends.** It names a child of the node the flow is standing on,
+not a sibling. In the run where a player clicked Story, `launch_sp` was parsed
+*after* the flow had entered `sp_menu`, so from the node that asks for `sp_menu`
+the target is one level further down. The dotted paths say the same thing:
+`^.^.landing_camera_fader.landing_main.landing_filter.priority_feed_decision_sp`
+goes up two and then down four.
+
+This is what the SkipIntro work never established and worked around instead, by
+counting `^.` levels until something resolved.
+
+**Verification.** With the substitution in place the flow parses
+`rtp_patch_check`, `wait_for_rtp_check`, `exit`, `exit`, `scene_host.idle`,
+`set_time_warp` -- character for character what it parses when a player clicks
+Story. The menu is visible for a moment on the way through.
