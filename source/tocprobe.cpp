@@ -87,6 +87,88 @@ bool ours(std::uintptr_t hit) {
     return false;
 }
 
+// joaat("countdown_timer"), so a record that stores the hash next to the name
+// can be recognised.
+constexpr std::uint32_t kCountdownTimerHash = 0x75A48961u;
+
+// Everything worth knowing about the table, in one pass.
+//
+// Three questions: what else is in the blob, does anything point into it, and
+// are those pointers evenly spaced. Even spacing is what turns "a heap of
+// strings" into "an array of records", and the stride is the record size.
+void dissect(std::uintptr_t hit, std::uintptr_t region, SIZE_T size) {
+    constexpr std::size_t kWindow = 4096;
+    static std::vector<char> window;
+    window.assign(2 * kWindow, 0);
+    const std::uintptr_t start = hit - kWindow;
+    if (!copy_window(start, window.data(), window.size())) {
+        logger::info("tocprobe:   window unreadable");
+        return;
+    }
+
+    logger::info("tocprobe:   --- strings around the hit ---");
+    std::string run;
+    std::size_t run_start = 0;
+    int printed = 0;
+    for (std::size_t i = 0; i < window.size() && printed < 60; ++i) {
+        const char c = window[i];
+        if (c >= 0x20 && c < 0x7f) {
+            if (run.empty()) {
+                run_start = i;
+            }
+            run.push_back(c);
+            continue;
+        }
+        if (run.size() >= 4) {
+            logger::info("tocprobe:     {:+6}  \"{}\"",
+                         static_cast<long long>(run_start) - static_cast<long long>(kWindow), run);
+            ++printed;
+        }
+        run.clear();
+    }
+
+    // Anything in the region pointing into the window is a candidate record.
+    logger::info("tocprobe:   --- pointers into it ---");
+    std::uintptr_t previous = 0;
+    int shown = 0;
+    static std::vector<char> whole;
+    const SIZE_T copy = size < 8u * 1024u * 1024u ? size : 8u * 1024u * 1024u;
+    whole.assign(copy, 0);
+    if (!copy_window(region, whole.data(), whole.size())) {
+        logger::info("tocprobe:     region unreadable");
+        return;
+    }
+    const std::uintptr_t low = start;
+    const std::uintptr_t high = start + window.size();
+    for (std::size_t i = 0; i + 8 <= whole.size() && shown < 40; i += 8) {
+        std::uintptr_t value = 0;
+        std::memcpy(&value, whole.data() + i, sizeof(value));
+        if (value < low || value >= high) {
+            continue;
+        }
+        const std::uintptr_t at = region + i;
+        logger::info("tocprobe:     at 0x{:016X} -> +{}{}", at,
+                     static_cast<long long>(value) - static_cast<long long>(hit),
+                     previous != 0 ? std::string("   stride ") + std::to_string(at - previous) : "");
+        previous = at;
+        ++shown;
+    }
+
+    logger::info("tocprobe:   --- hash 0x{:08X} in the region ---", kCountdownTimerHash);
+    int hashes = 0;
+    for (std::size_t i = 0; i + 4 <= whole.size() && hashes < 8; i += 4) {
+        std::uint32_t value = 0;
+        std::memcpy(&value, whole.data() + i, sizeof(value));
+        if (value == kCountdownTimerHash) {
+            logger::info("tocprobe:     at 0x{:016X}", region + i);
+            ++hashes;
+        }
+    }
+    if (hashes == 0) {
+        logger::info("tocprobe:     not present -- the name is not stored beside its hash here");
+    }
+}
+
 void neighbourhood(std::uintptr_t hit) {
     constexpr std::size_t kBefore = 160;
     constexpr std::size_t kAfter = 320;
@@ -184,11 +266,15 @@ DWORD WINAPI thread(LPVOID parameter) {
                     continue;
                 }
                 ++hits;
+                const bool first = hits == 1;
                 logger::info("tocprobe: \"{}\" at 0x{:016X}  (region 0x{:016X}, {} KB,"
                              " protect 0x{:X})",
                              needles()[static_cast<std::size_t>(which)], hit, region, size / 1024,
                              info.Protect);
                 neighbourhood(hit);
+                if (first) {
+                    dissect(hit, region, size);
+                }
             }
         }
         address = region + size;
