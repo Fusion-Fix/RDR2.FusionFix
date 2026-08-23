@@ -303,6 +303,20 @@ So the remaining route is unchanged and unattractive: a general file redirect on
 the path every file open takes, for a cosmetic bug an existing LML mod already
 fixes.
 
+**Four routes are now closed, each by measurement rather than by giving up:**
+
+| route | how it ended |
+|---|---|
+| hide an entry in the archive's table of contents | the TOC is not in memory as text; what is there is a small registry of loaded widgets |
+| reach the parsed widget through its element name | nothing points at `TXT_Message`; the name is source data |
+| catch it in RAGE's metadata parser | widget `.ymt` never pass through it -- only `.xml`, `.meta` and three UI `.ymt`, and not one call in the two minutes a countdown was on screen |
+| find the placeholder text or its hash | a complete pass over 10.9 GB finds "Message" only inside longer identifiers and in Windows' own audio strings; the two aligned hash candidates were zeroed with the timer visible and the word stayed |
+
+The last of those is worth the detail. Rather than a ninth scan, the two candidate
+objects -- module pointer at +0, small count at +8, `joaat("Message")` at +16 --
+were simply written to while a countdown was on screen. Both writes succeeded and
+nothing changed, which settles in one second what more searching could not.
+
 **What the eight runs are actually worth** is the structural knowledge above,
 none of which was known when this started, and a memory probe that works: bounded
 regions, a time budget, a hotkey instead of a clock, search terms assembled at
