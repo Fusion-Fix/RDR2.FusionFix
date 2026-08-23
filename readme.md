@@ -8,7 +8,12 @@
     </picture>
   </a>
   <br />
-  <a href="https://patreon.fusionfix.io/" target="_blank"><img width="100%" src="https://fusionlegacyinitiative.com/sponsors-progress/sponsors-progress.svg"></a>
+  <a href="https://patreon.fusionfix.io/" target="_blank">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://fusionlegacyinitiative.com/sponsors-progress/sponsors-progress.svg">
+      <img width="100%" src="https://fusionlegacyinitiative.com/sponsors-progress/sponsors-progress-light.svg" alt="Fusion Fix sponsors progress">
+    </picture>
+  </a>
   <br /><br />
   <a href="https://github.com/sponsors/ThirteenAG"><img src="https://raw.githubusercontent.com/ThirteenAG/thirteenag.github.io/refs/heads/master/img/buttons/github.svg" width="250"></a>
   <a href="https://ko-fi.com/thirteenag"><img src="https://raw.githubusercontent.com/ThirteenAG/thirteenag.github.io/refs/heads/master/img/buttons/kofi.svg" width="250"></a>
