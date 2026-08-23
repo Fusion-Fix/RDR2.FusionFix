@@ -14,6 +14,7 @@
 #include "bars.h"
 #include "bootflow.h"
 #include "datafiles.h"
+#include "tocprobe.h"
 #include "config.h"
 #include "dump.h"
 #include "fov.h"
@@ -520,6 +521,12 @@ DWORD WINAPI worker(LPVOID) {
                    config::current().dump_boot_flow);
 
     datafiles::init(module.base);
+
+    // Diagnostic, off unless asked for. The delay is so the UI has been up for a
+    // while: a nested archive is mounted when something needs it, not at boot.
+    if (config::current().probe_rpf_names) {
+        tocprobe::run(90 * 1000);
+    }
 
     if (const std::uintptr_t anchor = scan_until_found(module); anchor != 0) {
         const std::uintptr_t weight = anchor + patterns::letterbox::kWeight;
