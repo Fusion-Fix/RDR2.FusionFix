@@ -92,15 +92,15 @@
     </g>
   </defs>
 
-  <rect width="432" height="624" fill="#12151c"/>
+  <rect width="432" height="624" fill="#0d1117"/>
 
-  <text x="24" y="26" fill="#e8eaf0" font-size="13.5" font-weight="600">Wider than 21:9</text>
-  <text x="24" y="41" fill="#8d94a6" font-size="9.5">Same shot on a 5120&#215;1440 screen. The dashed line is the 2.35:1 composition.</text>
+  <text x="24" y="26" fill="#f0f6fc" font-size="13.5" font-weight="600">Wider than 21:9</text>
+  <text x="24" y="41" fill="#9198a1" font-size="9.5">Same shot on a 5120&#215;1440 screen. The dashed line is the 2.35:1 composition.</text>
 
   <!-- 1 -->
   <g transform="translate(24,64)">
-    <circle cx="4" cy="-4.5" r="3.2" fill="#8d94a6"/>
-    <text x="13" y="-1" fill="#e8eaf0" font-size="11" font-weight="600">The game as shipped</text>
+    <circle cx="4" cy="-4.5" r="3.2" fill="#9198a1"/>
+    <text x="13" y="-1" fill="#f0f6fc" font-size="11" font-weight="600">The game as shipped</text>
     <rect x="0" y="8" width="384" height="108" fill="#000"/>
     <g clip-path="url(#clipShipped32)" transform="translate(0,8)">
       <use href="#scene32" transform="translate(192,54) scale(0.75)"/>
@@ -109,16 +109,16 @@
       <rect x="96" y="13.15" width="192" height="81.7" fill="none"
             stroke="#f0a94b" stroke-width="1" stroke-dasharray="5 4" opacity="0.85"/>
     </g>
-    <rect x="0" y="8" width="384" height="108" fill="none" stroke="#2a3040" stroke-width="1"/>
-    <text x="0" y="132" fill="#8d94a6" font-size="9.5">Bars on all four sides. The shot sits in a 2560&#215;1090 window and uses 38&#37; of</text>
-    <text x="0" y="144" fill="#8d94a6" font-size="9.5">the screen. This is what the setting below is about &#8212; the other 62&#37;.</text>
+    <rect x="0" y="8" width="384" height="108" fill="none" stroke="#3d444d" stroke-width="1"/>
+    <text x="0" y="132" fill="#9198a1" font-size="9.5">Bars on all four sides. The shot sits in a 2560&#215;1090 window and uses 38&#37; of</text>
+    <text x="0" y="144" fill="#9198a1" font-size="9.5">the screen. This is what the setting below is about &#8212; the other 62&#37;.</text>
   </g>
 
   <!-- 2 -->
   <g transform="translate(24,246)">
     <circle cx="4" cy="-4.5" r="3.2" fill="#4fa86a"/>
-    <text x="13" y="-1" fill="#e8eaf0" font-size="11" font-weight="600">ExpandCutscenesSideways = false</text>
-    <text x="222" y="-1" fill="#5d6472" font-size="9.5">the default, recommended</text>
+    <text x="13" y="-1" fill="#f0f6fc" font-size="11" font-weight="600">ExpandCutscenesSideways = false</text>
+    <text x="222" y="-1" fill="#656c76" font-size="9.5">the default, recommended</text>
     <rect x="0" y="8" width="384" height="108" fill="#000"/>
     <g clip-path="url(#clipFrame32)" transform="translate(0,8)">
       <use href="#scene32" transform="translate(192,54) scale(0.9914)"/>
@@ -127,16 +127,16 @@
       <rect x="65.1" y="0.5" width="253.8" height="107" fill="none"
             stroke="#f0a94b" stroke-width="1" stroke-dasharray="5 4" opacity="0.85"/>
     </g>
-    <rect x="0" y="8" width="384" height="108" fill="none" stroke="#2a3040" stroke-width="1"/>
-    <text x="0" y="132" fill="#8d94a6" font-size="9.5">The composition fills the full height and 2.6&#215; the area it had. Black covers</text>
-    <text x="0" y="144" fill="#8d94a6" font-size="9.5">17&#37; at each side &#8212; exactly, and only, what was never framed to be seen.</text>
+    <rect x="0" y="8" width="384" height="108" fill="none" stroke="#3d444d" stroke-width="1"/>
+    <text x="0" y="132" fill="#9198a1" font-size="9.5">The composition fills the full height and 2.6&#215; the area it had. Black covers</text>
+    <text x="0" y="144" fill="#9198a1" font-size="9.5">17&#37; at each side &#8212; exactly, and only, what was never framed to be seen.</text>
   </g>
 
   <!-- 3 -->
   <g transform="translate(24,428)">
     <circle cx="4" cy="-4.5" r="3.2" fill="#d9a352"/>
-    <text x="13" y="-1" fill="#e8eaf0" font-size="11" font-weight="600">ExpandCutscenesSideways = true</text>
-    <text x="222" y="-1" fill="#5d6472" font-size="9.5">not recommended</text>
+    <text x="13" y="-1" fill="#f0f6fc" font-size="11" font-weight="600">ExpandCutscenesSideways = true</text>
+    <text x="222" y="-1" fill="#656c76" font-size="9.5">not recommended</text>
     <rect x="0" y="8" width="384" height="108" fill="#000"/>
     <g clip-path="url(#clipScreen32)" transform="translate(0,8)">
       <use href="#scene32" transform="translate(192,54) scale(0.9914)"/>
@@ -145,10 +145,10 @@
       <rect x="65.1" y="0.5" width="253.8" height="107" fill="none"
             stroke="#f0a94b" stroke-width="1" stroke-dasharray="5 4" opacity="0.85"/>
     </g>
-    <rect x="0" y="8" width="384" height="108" fill="none" stroke="#2a3040" stroke-width="1"/>
-    <text x="0" y="132" fill="#8d94a6" font-size="9.5">Identical camera, no bars. The subject stays exactly where it was; the extra</text>
-    <text x="0" y="144" fill="#8d94a6" font-size="9.5">51&#37; of width past the dashed line is scene nobody composed.</text>
+    <rect x="0" y="8" width="384" height="108" fill="none" stroke="#3d444d" stroke-width="1"/>
+    <text x="0" y="132" fill="#9198a1" font-size="9.5">Identical camera, no bars. The subject stays exactly where it was; the extra</text>
+    <text x="0" y="144" fill="#9198a1" font-size="9.5">51&#37; of width past the dashed line is scene nobody composed.</text>
   </g>
 
-  <text x="24" y="600" fill="#5d6472" font-size="9">Schematic, not a screenshot: the proportions are to scale, the artwork is not the game.</text>
+  <text x="24" y="600" fill="#656c76" font-size="9">Schematic, not a screenshot: the proportions are to scale, the artwork is not the game.</text>
 </svg>

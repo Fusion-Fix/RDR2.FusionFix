@@ -8,6 +8,12 @@
     </picture>
   </a>
   <br /><br />
+  <a href="https://github.com/sponsors/ThirteenAG"><img src="https://raw.githubusercontent.com/ThirteenAG/thirteenag.github.io/refs/heads/master/img/buttons/github.svg" width="250"></a>
+  <a href="https://ko-fi.com/thirteenag"><img src="https://raw.githubusercontent.com/ThirteenAG/thirteenag.github.io/refs/heads/master/img/buttons/kofi.svg" width="250"></a>
+  <a href="https://paypal.me/SergeyP13"><img src="https://raw.githubusercontent.com/ThirteenAG/thirteenag.github.io/refs/heads/master/img/buttons/paypal.svg" width="250"></a>
+  <a href="https://www.patreon.com/ThirteenAG"><img src="https://raw.githubusercontent.com/ThirteenAG/thirteenag.github.io/refs/heads/master/img/buttons/patreon.svg" width="250"></a>
+  <a href="https://boosty.to/thirteenag"><img src="https://raw.githubusercontent.com/ThirteenAG/thirteenag.github.io/refs/heads/master/img/buttons/boosty.svg" width="250"></a>
+  <br /><br />
   <a href="https://discord.gg/2ckFCS572Z" target="_blank"><img width="200" src="https://raw.githubusercontent.com/ThirteenAG/GTAIV.EFLC.FusionFix/refs/heads/master/installer/discord.svg"></a>
   &nbsp;&nbsp;&nbsp;
   <a href="https://t.me/fusionfix" target="_blank"><img width="200" src="https://raw.githubusercontent.com/ThirteenAG/GTAIV.EFLC.FusionFix/refs/heads/master/installer/telegram.svg"></a>
@@ -23,28 +29,34 @@ and [Max Payne 3](https://github.com/ThirteenAG/MaxPayne3.FusionFix#readme).
 
 Ultrawide support is the bulk of it today; the list below is meant to grow.
 
-## Install
+## Installation:
 
 > [!NOTE]
+> Install Red Dead Redemption 2 (tested with v1.0.1491.50)
+>
 > **Download**: [RDR2.FusionFix](https://github.com/Fusion-Fix/RDR2.FusionFix/releases/latest/download/RDR2.FusionFix.zip)
 >
-> Unpack the archive into your **Red Dead Redemption 2** root directory, next to
-> `RDR2.exe`. The ASI loader is included, so there is nothing else to download.
+> Unpack content of the archive to your **Red Dead Redemption 2** root directory.
 
-The `.ini` lands next to the plugin and only matters wider than 21:9.
+> [!WARNING]
+> Non-Windows users (Proton/Wine) need to perform a [DLL override](https://cookieplmonster.github.io/setup-instructions/#proton-wine).
 
-The loader ships as `version.dll` rather than `dinput8.dll` on purpose:
-ScriptHookRDR2 occupies the `dinput8.dll` slot, and taking it would break it.
+> [!IMPORTANT]
+> This fix was tested only with latest official update and latest [ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/latest/download/Ultimate-ASI-Loader.zip) (included in the archive).
 
-On a 16:9 display nothing is touched — the bars there are the game as intended.
+---
 
 ## What it fixes
 
 ### Ultrawide support
 
-Cutscenes lose their black bars and keep the framing they were shot with.
+Cutscenes lose their black bars and keep the framing they were shot with. On a
+16:9 display nothing here is touched — the bars there are the game as intended.
 
-![Three 21:9 frames: the game as shipped with bars, a bar-removal-only mod showing extra scene, and this fix showing the original framing across the full screen](docs/comparison.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
+  <img src="docs/comparison-light.svg" alt="Three 21:9 frames: the game as shipped with bars, a bar-removal-only mod showing extra scene, and this fix showing the original framing across the full screen">
+</picture>
 
 Other bar removers stop at the bars, which leaves the camera where it was and
 simply shows more of the scene than the shot was composed for. This one narrows
@@ -120,7 +132,10 @@ frame later.
 21:9 is almost exactly the 2.35:1 frame cutscenes are composed for, so the
 corrected picture fills the screen. 32:9 is wider than the composition itself.
 
-![Three 32:9 frames: the game as shipped with bars on all four sides, the same shot framed by side bars, and the same shot expanded to both edges](docs/comparison-32-9.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-32-9-dark.svg">
+  <img src="docs/comparison-32-9-light.svg" alt="Three 32:9 frames: the game as shipped with bars on all four sides, the same shot framed by side bars, and the same shot expanded to both edges">
+</picture>
 
 ```ini
 [ULTRAWIDE]
@@ -155,6 +170,9 @@ Only on game version 1.0.1491.50. On any other build the option does nothing.
 A single frame can go uncorrected at a camera cut, most visible when the two
 shots differ a lot in field of view.
 [What was ruled out, and what is left](docs/how-it-works.md)
+
+**SkipIntro** is tied to game version 1.0.1491.50 and switches itself off on any
+other build. Everything else finds its own way in and is not version-bound.
 
 ## For the curious
 
