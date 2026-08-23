@@ -391,6 +391,43 @@ void find_pointers(const std::vector<std::uintptr_t>& targets) {
     }
 }
 
+// The candidates, and a key that clears them.
+//
+// Searching has gone as far as it usefully can. Three objects were found with
+// the same shape -- a module pointer at +0, a small count at +8, joaat("Message")
+// at +16 -- which reads like a vtable and a hashed text value. Whether that is
+// really the label's text is answered in one second by writing to it and looking
+// at the screen, not by another pass over ten gigabytes.
+//
+// F11 sets every candidate's hash to zero. If the word disappears, the field is
+// found and so is the fix. If nothing happens, these objects are something else
+// and no more scanning was going to tell us that.
+std::vector<std::uintptr_t> g_candidates;
+
+DWORD WINAPI clear_thread(LPVOID) {
+    constexpr DWORD kGiveUpMs = 30u * 60u * 1000u;
+    logger::info("tocprobe: press F11 to zero {} candidate(s) and watch the label",
+                 g_candidates.size());
+    const DWORD started = GetTickCount();
+    while (GetTickCount() - started < kGiveUpMs) {
+        if ((GetAsyncKeyState(VK_F11) & 0x8000) != 0) {
+            for (std::uintptr_t at : g_candidates) {
+                const std::uint32_t zero = 0;
+                __try {
+                    std::memcpy(reinterpret_cast<void*>(at), &zero, sizeof(zero));
+                    logger::info("tocprobe:   cleared 0x{:016X}", at);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                    logger::info("tocprobe:   could not write 0x{:016X}", at);
+                }
+            }
+            logger::info("tocprobe: done -- look at the timer");
+            return 0;
+        }
+        Sleep(100);
+    }
+    return 0;
+}
+
 // The placeholder, as a string object rather than as loose text.
 //
 // The dump settled the layout: a string is a 32-byte record with the text held
@@ -528,43 +565,6 @@ void find_placeholder() {
     if (found == 0) {
         logger::info("tocprobe:   the text is nowhere a byte comparison can reach it");
     }
-}
-
-// The candidates, and a key that clears them.
-//
-// Searching has gone as far as it usefully can. Three objects were found with
-// the same shape -- a module pointer at +0, a small count at +8, joaat("Message")
-// at +16 -- which reads like a vtable and a hashed text value. Whether that is
-// really the label's text is answered in one second by writing to it and looking
-// at the screen, not by another pass over ten gigabytes.
-//
-// F11 sets every candidate's hash to zero. If the word disappears, the field is
-// found and so is the fix. If nothing happens, these objects are something else
-// and no more scanning was going to tell us that.
-std::vector<std::uintptr_t> g_candidates;
-
-DWORD WINAPI clear_thread(LPVOID) {
-    constexpr DWORD kGiveUpMs = 30u * 60u * 1000u;
-    logger::info("tocprobe: press F11 to zero {} candidate(s) and watch the label",
-                 g_candidates.size());
-    const DWORD started = GetTickCount();
-    while (GetTickCount() - started < kGiveUpMs) {
-        if ((GetAsyncKeyState(VK_F11) & 0x8000) != 0) {
-            for (std::uintptr_t at : g_candidates) {
-                const std::uint32_t zero = 0;
-                __try {
-                    std::memcpy(reinterpret_cast<void*>(at), &zero, sizeof(zero));
-                    logger::info("tocprobe:   cleared 0x{:016X}", at);
-                } __except (EXCEPTION_EXECUTE_HANDLER) {
-                    logger::info("tocprobe:   could not write 0x{:016X}", at);
-                }
-            }
-            logger::info("tocprobe: done -- look at the timer");
-            return 0;
-        }
-        Sleep(100);
-    }
-    return 0;
 }
 
 DWORD WINAPI thread(LPVOID parameter) {
