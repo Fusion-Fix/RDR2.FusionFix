@@ -63,13 +63,19 @@ constexpr Substitution kIntroSubstitutions[] = {
 // dresses it with `landing_camera_fader.landing_main.landing_filter`, settles on
 // `sp_menu`, and a click on Story parses `launch_sp`.
 //
-// All three of those arrive as bare names while the paths between them carry
-// `^.` prefixes, which says they are resolved against the same node -- so
-// `launch_sp` should be reachable from where `landing_page_mp_or_sp` is asked
-// for. Should. A name that exists is not the same as a name that resolves from
-// here, and getting that wrong is what put SkipIntro on a black screen twice.
+// `landing_page_mp_or_sp` -> `launch_sp` was the first attempt and it black
+// screened: the substitution fired and the log ends there, so the name does not
+// resolve from that node. A bare name means "relative to wherever the flow is
+// standing", and between those two the flow moves -- up two levels and down
+// four into `landing_camera_fader`, two more into `set_feedback_context`, then
+// one into `sp_menu`.
+//
+// So the swap happens later instead. `sp_menu` and `launch_sp` are parsed one
+// after the other from the same node, which is not an inference: it is what the
+// log shows when a player clicks Story. The landing page still does its camera
+// and feed setup; only the menu itself is stepped over.
 constexpr Substitution kMenuSubstitutions[] = {
-    {"landing_page_mp_or_sp", "launch_sp"},
+    {"sp_menu", "launch_sp"},
 };
 
 // What is actually active, assembled from the settings.
