@@ -59,6 +59,16 @@ constexpr SIZE_T kNoCap = ~static_cast<SIZE_T>(0);
 constexpr DWORD kLongBudgetMs = 600u * 1000u;
 constexpr DWORD kProgressMs = 30u * 1000u;
 
+// Per region, not per run.
+//
+// The uncapped scan stopped after 0.9 seconds and 351 MB because its twelve
+// slots were all taken by one table -- Windows' own audio driver strings, with
+// "mid" and "wdmaud2" around them. A single noisy neighbourhood must not be able
+// to end the search; a region contributes a couple of hits and the scan moves
+// on.
+constexpr std::size_t kPerRegion = 2;
+constexpr std::size_t kTotalHits = 400;
+
 bool readable(const MEMORY_BASIC_INFORMATION& info) {
     if (info.State != MEM_COMMIT || info.Type != MEM_PRIVATE) {
         return false;
@@ -407,7 +417,7 @@ void find_placeholder() {
     unsigned long long bytes = 0;
     static std::vector<char> buffer;
 
-    while (address < limit && found < 8) {
+    while (address < limit && found < kTotalHits) {
         MEMORY_BASIC_INFORMATION info{};
         if (VirtualQuery(reinterpret_cast<LPCVOID>(address), &info, sizeof(info)) == 0) {
             break;
@@ -445,16 +455,23 @@ void find_placeholder() {
                 // memory in any form this can see, and that is the end of it.
                 static const unsigned char kWide[] = {'M', 0, 'e', 0, 's', 0, 's', 0,
                                                       'a', 0, 'g', 0, 'e', 0, 0,   0};
-                for (std::size_t i = 0; i + sizeof(kWide) <= buffer.size() && found < 12; ++i) {
+                std::size_t here = 0;
+                for (std::size_t i = 0;
+                     i + sizeof(kWide) <= buffer.size() && here < kPerRegion && found < kTotalHits;
+                     ++i) {
                     const bool wide = std::memcmp(buffer.data() + i, kWide, sizeof(kWide)) == 0;
                     const bool narrow = !wide && std::memcmp(buffer.data() + i, "Message", 8) == 0;
                     if (!wide && !narrow) {
                         continue;
                     }
                     ++found;
+                    ++here;
                     logger::info("tocprobe:   {} \"Message\" at 0x{:016X}",
                                  wide ? "UTF-16" : "ASCII", region + i);
-                    raw(region + i);
+                    // Only the first of a region is worth 16 lines of hex.
+                    if (here == 1) {
+                        raw(region + i);
+                    }
                     i += sizeof(kWide);
                 }
             }
