@@ -10,12 +10,25 @@
 namespace tocprobe {
 namespace {
 
-// Short, distinctive, and certain to be in the table if the table is there.
-constexpr const char* kNeedle = "countdown_timer";
+// Assembled at runtime, and never written to the log before the scan.
+//
+// The first run found exactly one hit: this plugin's own log buffer, holding the
+// line that announced what it was looking for. The same mistake is already a
+// commit in this project's history.
+const std::string& needle() {
+    static const std::string value = std::string("countdown") + "_" + "timer";
+    return value;
+}
 
-// A name table is a small heap allocation. The game's streaming heaps are
-// hundreds of megabytes and reading them costs minutes for nothing.
-constexpr SIZE_T kMaxRegion = 64u * 1024u * 1024u;
+// A name table for an archive of some hundreds of entries is tens of kilobytes.
+// Anything larger than a few megabytes is a heap the game streams into, and
+// reading it is minutes of page faults for nothing -- which is what the first
+// run spent its time on: four and a half minutes and no summary line.
+constexpr SIZE_T kMaxRegion = 8u * 1024u * 1024u;
+
+// Stop and report rather than run until the player quits. An unfinished scan
+// says nothing at all, which is the one outcome worth engineering away.
+constexpr DWORD kBudgetMs = 120u * 1000u;
 
 bool readable(const MEMORY_BASIC_INFORMATION& info) {
     if (info.State != MEM_COMMIT || info.Type != MEM_PRIVATE) {
@@ -42,6 +55,23 @@ bool copy_window(std::uintptr_t start, char* out, std::size_t bytes) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// True if the hit sits in this plugin's own log text rather than in the game's.
+//
+// Recognised by content, not by address: a log line carries the marker this file
+// prints in front of everything, and no name table will.
+bool ours(std::uintptr_t hit) {
+    char window[192]{};
+    if (!copy_window(hit - 96, window, sizeof(window))) {
+        return false;
+    }
+    for (std::size_t i = 0; i + 8 < sizeof(window); ++i) {
+        if (std::memcmp(window + i, "tocprobe", 8) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void neighbourhood(std::uintptr_t hit) {
@@ -87,8 +117,10 @@ DWORD WINAPI thread(LPVOID parameter) {
     const auto delay_ms = static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(parameter));
     Sleep(delay_ms);
 
-    logger::info("=== tocprobe: looking for \"{}\" ===", kNeedle);
-    const std::size_t len = std::strlen(kNeedle);
+    logger::info("=== tocprobe: scanning ===");
+    const std::string& text = needle();
+    const char* kNeedle = text.c_str();
+    const std::size_t len = text.size();
 
     SYSTEM_INFO si{};
     GetSystemInfo(&si);
@@ -111,11 +143,21 @@ DWORD WINAPI thread(LPVOID parameter) {
             break;
         }
 
+        if (GetTickCount() - started > kBudgetMs) {
+            logger::info("tocprobe: budget spent at 0x{:016X}", region);
+            break;
+        }
+
         if (readable(info) && size >= len && size <= kMaxRegion) {
             ++looked_at;
             bytes += size;
             std::uintptr_t hit = 0;
             if (scan_region(region, size, kNeedle, len, hit)) {
+                // Our own log buffer holds every name this plugin has printed.
+                if (ours(hit)) {
+                    address = region + size;
+                    continue;
+                }
                 ++hits;
                 logger::info("tocprobe: hit at 0x{:016X}  (region 0x{:016X}, {} KB, protect 0x{:X})",
                              hit, region, size / 1024, info.Protect);
