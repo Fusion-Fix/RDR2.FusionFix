@@ -22,13 +22,35 @@ namespace {
 constexpr std::uintptr_t kParse = 0x25DD50C;
 constexpr const char* kKnownVersion = "1.0.1491.50";
 
-using ParseFn = char (*)(void*, const char*, int, void*, void*, int);
+// Every argument is a full machine word.
+//
+// The first version declared the third as `int`, which truncates R8 to 32 bits.
+// The call site the signature was read from passes 0 there, so the first parse
+// went through and the game died on the next one. Ghidra gives the arity as six
+// and the return as a single byte, which the rest of this matches.
+using ParseFn = char (*)(void*, const char*, std::uintptr_t, void*, void*, std::uintptr_t);
 ParseFn g_original = nullptr;
 
-// It is a generic parser and it runs often. Everything is logged for the first
-// stretch, so the shape of the traffic is visible; after that only what matters.
-constexpr unsigned long long kFreeLines = 300;
+// Nothing is written to disk from inside the detour.
+//
+// The parser sets a global while it works and is called during loading; blocking
+// it on file I/O is asking for the crash we got. Paths go into a ring here and a
+// separate thread empties it.
+constexpr std::size_t kRing = 256;
+constexpr std::size_t kPathLength = 200;
+
+struct Slot {
+    char path[kPathLength];
+    std::uintptr_t out;
+};
+
+Slot g_ring[kRing]{};
+std::atomic<unsigned long long> g_written{0};
+std::atomic<unsigned long long> g_read{0};
 std::atomic<unsigned long long> g_calls{0};
+std::atomic<bool> g_draining{false};
+
+constexpr unsigned long long kFreeLines = 300;
 
 bool interesting(const char* path) {
     static const char* kWords[] = {"countdown", "widget", "timer", "hud"};
@@ -54,18 +76,43 @@ bool copy_path(const char* path, char* out, std::size_t capacity) {
     }
 }
 
-char parse_detour(void* context, const char* path, int a, void* descriptor, void* out, int b) {
-    char buffer[260]{};
-    const bool have_path = path != nullptr && copy_path(path, buffer, sizeof(buffer));
-    const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
-
-    if (have_path && (call < kFreeLines || interesting(buffer))) {
-        logger::info("parse: \"{}\"  -> 0x{:016X}  (type 0x{:016X})", buffer,
-                     reinterpret_cast<std::uintptr_t>(out),
-                     reinterpret_cast<std::uintptr_t>(descriptor));
+char parse_detour(void* context, const char* path, std::uintptr_t a, void* descriptor, void* out,
+                  std::uintptr_t b) {
+    if (path != nullptr) {
+        char buffer[kPathLength]{};
+        if (copy_path(path, buffer, sizeof(buffer))) {
+            const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
+            if (call < kFreeLines || interesting(buffer)) {
+                const unsigned long long index =
+                    g_written.fetch_add(1, std::memory_order_relaxed) % kRing;
+                std::memcpy(g_ring[index].path, buffer, sizeof(buffer));
+                g_ring[index].out = reinterpret_cast<std::uintptr_t>(out);
+            }
+        }
     }
 
     return g_original(context, path, a, descriptor, out, b);
+}
+
+// Empties the ring onto disk, away from the parser.
+DWORD WINAPI drain(LPVOID) {
+    while (g_draining.load(std::memory_order_relaxed)) {
+        unsigned long long read = g_read.load(std::memory_order_relaxed);
+        const unsigned long long written = g_written.load(std::memory_order_relaxed);
+        // Only report what has not been overwritten while we slept.
+        if (written > read + kRing) {
+            logger::info("parse: {} line(s) lost -- the ring filled faster than it drained",
+                         written - read - kRing);
+            read = written - kRing;
+        }
+        for (; read < written; ++read) {
+            const Slot& slot = g_ring[read % kRing];
+            logger::info("parse: \"{}\"  -> 0x{:016X}", slot.path, slot.out);
+        }
+        g_read.store(read, std::memory_order_relaxed);
+        Sleep(500);
+    }
+    return 0;
 }
 
 }  // namespace
@@ -88,6 +135,10 @@ void init(std::uintptr_t module_base) {
         MH_EnableHook(target) != MH_OK) {
         logger::info("parse: hooking the parser failed");
         return;
+    }
+    g_draining.store(true, std::memory_order_relaxed);
+    if (HANDLE handle = CreateThread(nullptr, 0, drain, nullptr, 0, nullptr)) {
+        CloseHandle(handle);
     }
     logger::info("parse: parser hooked at +0x{:X}, logging the first {} calls and anything about"
                  " widgets or timers",
