@@ -49,6 +49,16 @@ constexpr SIZE_T kMaxRegion = 8u * 1024u * 1024u;
 // says nothing at all, which is the one outcome worth engineering away.
 constexpr DWORD kBudgetMs = 120u * 1000u;
 
+// The placeholder search gets no size cap and a much longer budget.
+//
+// Every "not found" in this investigation was really "not found in private
+// committed regions up to 8 MB", because that cap was introduced to make the
+// first scan finish at all. The widget objects could sit in a larger pool, and
+// that gap was mine to close before reaching for anything heavier.
+constexpr SIZE_T kNoCap = ~static_cast<SIZE_T>(0);
+constexpr DWORD kLongBudgetMs = 600u * 1000u;
+constexpr DWORD kProgressMs = 30u * 1000u;
+
 bool readable(const MEMORY_BASIC_INFORMATION& info) {
     if (info.State != MEM_COMMIT || info.Type != MEM_PRIVATE) {
         return false;
@@ -391,7 +401,10 @@ void find_placeholder() {
     auto address = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
     const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
     const DWORD started = GetTickCount();
+    DWORD reported = started;
     std::size_t found = 0;
+    std::size_t looked_at = 0;
+    unsigned long long bytes = 0;
     static std::vector<char> buffer;
 
     while (address < limit && found < 8) {
@@ -401,10 +414,22 @@ void find_placeholder() {
         }
         const auto region = reinterpret_cast<std::uintptr_t>(info.BaseAddress);
         const SIZE_T size = info.RegionSize;
-        if (size == 0 || GetTickCount() - started > kBudgetMs) {
+        if (size == 0) {
             break;
         }
-        if (readable(info) && size <= kMaxRegion && size > 32) {
+        if (GetTickCount() - started > kLongBudgetMs) {
+            logger::info("tocprobe:   budget spent at 0x{:016X}", region);
+            break;
+        }
+        if (GetTickCount() - reported > kProgressMs) {
+            reported = GetTickCount();
+            logger::info("tocprobe:   still going: {} regions, {:.1f} MB, {} s", looked_at,
+                         static_cast<double>(bytes) / (1024.0 * 1024.0),
+                         (GetTickCount() - started) / 1000);
+        }
+        if (readable(info) && size <= kNoCap && size > 32) {
+            ++looked_at;
+            bytes += size;
             buffer.assign(size, 0);
             if (copy_window(region, buffer.data(), buffer.size())) {
                 // Two spellings, byte for byte, wherever they sit.
@@ -436,8 +461,11 @@ void find_placeholder() {
         }
         address = region + size;
     }
+    logger::info("tocprobe:   {} hit(s) across {} regions, {:.1f} MB, {:.1f} s", found, looked_at,
+                 static_cast<double>(bytes) / (1024.0 * 1024.0),
+                 static_cast<double>(GetTickCount() - started) / 1000.0);
     if (found == 0) {
-        logger::info("tocprobe:   no record matches -- the placeholder is not held this way");
+        logger::info("tocprobe:   the text is nowhere a byte comparison can reach it");
     }
 }
 
