@@ -460,3 +460,85 @@ contains looks like plain XML when you extract it.
 Consequence for anything built on this: the intercept cannot key on a name in
 the parser. It has to key on hashes, or sit at the point where a resolved
 filename is used.
+
+### The choke point: where every filename in `content.xml` is rewritten
+
+`%PLATFORM%` is also a literal in `.rdata` (RVA `0x3440F60`), and following its
+references answers the question the parser could not.
+
+`+0xE3BAB4` runs once per pack, after `content.xml` has been parsed and before
+anything is enabled. It walks every filename the pack declares and calls the same
+rewriter twice on each:
+
+```c
+for each entry:
+    rewrite(entry, packName, "common",     "common");
+    rewrite(entry, packName, "%PLATFORM%", "platform");
+```
+
+**The rewriter, `+0xE56968`**, builds the prefixes `<pack>:/<token>/` and
+`<pack>CRC:/<token>/`, tests whether the entry's filename starts with one, and if
+it does replaces that prefix with `<pack>_<suffix>:/`. So
+
+```
+dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf
+```
+
+becomes
+
+```
+dlc_content_extra_platform:/anim/ingame/clip_amb_wander.rpf
+```
+
+which is where the device names built at `+0xE4F310` come from.
+
+**This is the point an intercept wants.** Every filename in the pack passes
+through it, exactly once per token, with its own string object in hand, at a
+moment when the structure is complete and nothing has acted on it yet.
+
+### The layout `+0xE3BAB4` walks
+
+Recovered from the loop bounds, and enough to edit the lists directly:
+
+| where | what |
+|---|---|
+| `content+0x10` / `+0x18` | change sets: pointer and `u16` count, stride **0x90** |
+| `content+0x20` / `+0x28` | a filename list, stride 0x10 |
+| `content+0x30` / `+0x38` | a filename list, stride 0x10 |
+| `content+0x40` / `+0x48` | a filename list, stride 0x10 |
+
+Each change-set record carries three lists of its own, which is exactly what the
+XML declares -- `filesToInvalidate`, `filesToDisable`, `filesToEnable`:
+
+| where in the record | |
+|---|---|
+| `+0x10` / `+0x18` | pointer and `u16` count |
+| `+0x20` / `+0x28` | pointer and `u16` count |
+| `+0x30` / `+0x38` | pointer and `u16` count |
+
+Every element is 0x10 bytes and is the same small string object used everywhere
+in this engine: `char*` at `+0`, a `u16` at `+8`.
+
+That makes a second intervention possible, and probably the better one: let
+`+0xE3BAB4` finish, then walk the change sets and drop the matching element from
+the `filesToEnable` list by shifting the tail down and decrementing the count.
+Nothing is blanked, nothing is denied -- the file simply is not on the list of
+things to switch on, and the pack's own `disabled=true` stands.
+
+### Function offsets
+
+| offset | function |
+|---|---|
+| `+0xE2E168` | pack discovery, `"%s/%s"` + `setup2.xml` |
+| `+0xE433E8` | parses `setup2.xml` |
+| `+0xE4511C` | finds the `extra:/` device |
+| `+0xE4F310` | builds the pack's device names |
+| `+0xE50978` | per-pack state machine |
+| `+0xE3BAB4` | resolves every filename in the parsed content |
+| `+0xE56968` | rewrites one filename |
+| `+0x2609C84` | joaat -- confirmed by `hash(0, "INIT_LEVEL_WITH_MAP_UNLOADED")` |
+
+The change-set group names are literals too, hashed once into globals at startup:
+`INIT_LEVEL_WITH_MAP_UNLOADED` at `.rdata` RVA `0x343EBD8`, its hash stored at
+module `+0xA47EF4`. Nothing reads that global in the dump, so whatever consumes
+it was still encrypted when the image was taken.
