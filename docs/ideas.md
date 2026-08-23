@@ -185,8 +185,8 @@ carry animation. Tomasak found it in OpenIV, present twice:
 
 | | path |
 |---|---|
-| original | `anim_0.rpfnim\ingame\clip_amb_wander.rpf` |
-| override | `x64\dlcpacks\dlc_content_extra\dlc.rpfdnim\ingame\clip_amb_wander.rpf` |
+| original | `anim_0.rpf\anim\ingame\clip_amb_wander.rpf` |
+| override | `x64\dlcpacks\dlc_content_extra\dlc.rpf\x64\anim\ingame\clip_amb_wander.rpf` |
 
 Both hold `amb_wander@code_human_sack_wander@male_a@walk.ycd`, both 16 KB, both
 resource version 58. DLC packs mount later, so the second one wins.
