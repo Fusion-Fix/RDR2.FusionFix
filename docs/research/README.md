@@ -567,14 +567,20 @@ And there, at index 13 of a 110-entry list:
 dlc_patchPack002_platform:/anim/ingame/clip_amb_wander.rpf
 ```
 
-**`dlc_content_extra` is not the pack that wins.** Patch packs mount after
-content packs, so `patchpack002`'s copy of the clip dictionary overrides both the
-base game's and `dlc_content_extra`'s. Declining the `dlc_content_extra` entry
-could never have changed the animation, whatever else had gone right.
+Patch packs mount after content packs, so anything `patchpack002` carries
+overrides both the base game and `dlc_content_extra`.
 
-The two-hit search that started this -- `anim_0.rpf` and `dlc_content_extra` --
-was simply incomplete. There is at least a third copy, and `patchpack002` also
-carries 26 other `anim/ingame` overrides in the same list.
+**Careful with what that proves.** It shows `patchpack002` ships its own
+`clip_amb_wander.rpf` -- the container. Whether that container also holds
+`amb_wander@code_human_sack_wander@male_a@walk.ycd` is a separate question, and
+RAGE shadows file by file: if the sack clip is not inside, `dlc_content_extra`
+still wins for that one clip. The first file pulled out of `patchpack002` was
+`amb_wander@code_human_wander@male@generic.ycd`, 184944 bytes -- a different clip
+in the same dictionary, which settles nothing either way.
+
+What is certain is that the search which started this was incomplete: there is a
+third `clip_amb_wander.rpf` in play, and `patchpack002` carries 26 further
+`anim/ingame` overrides in the same list.
 
 What this makes clear for anything built here later: the question is never "which
 pack contains the file" but "which pack is last", and the answer has to come from
