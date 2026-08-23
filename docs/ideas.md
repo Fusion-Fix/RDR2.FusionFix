@@ -169,6 +169,38 @@ no incompatibility to work around. The code should still be written here rather
 than pasted -- the signature is a description of the game's bytes, and the rest
 is fifteen lines -- and the finding credited either way.
 
+## 7. Refusing an asset from update.rpf or a DLC pack
+
+Suggested in the FusionFix Discord by Tomasak, with the corn sack as the case in
+point.
+
+**The mechanism is real.** In RAGE the later packfile shadows the earlier one, so
+an asset shipped in a title update replaces the one from the base game. If the
+update's version is the broken one, refusing to register that single entry hands
+the original back, and nothing on disk changes.
+
+**The case.** *Corn Sack Fix* on Nexus repairs the physics of the corn, coal and
+sugar sacks, which behave absurdly while being carried during camp chores and at
+Beecher's Hope. It ships through Lenny's Mod Loader, so it works by replacing the
+asset.
+
+**What makes this worth checking before anything else:** if the mod's file is
+simply the older version extracted from an earlier packfile, the hypothesis is
+proven and blocking the override is equivalent -- without LML, without
+ScriptHook, without touching a file. If the author edited the asset by hand,
+there is no original to fall back to and the idea collapses for this case. Those
+two are told apart by comparing the mod's file against the ones in the base and
+update archives in OpenIV. Half an hour, and it decides everything that follows.
+
+**Why it would be worth more than one sack.** The feature is not "fix the corn
+sack", it is "decline an asset a title update introduced". Every regression of
+that shape becomes revertible at runtime, which is this project's whole approach
+applied to data instead of code.
+
+**What it would take.** Hooking asset registration in the streaming system and
+dropping entries by name or hash. Known territory in RAGE modding, unexplored
+here, and it would want a list in the ini rather than a hardcoded name.
+
 ## Deliberately not on this list
 
 **The Vulkan + Resizable BAR video memory leak** and **pipeline cache stutter**
