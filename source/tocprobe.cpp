@@ -32,10 +32,9 @@ namespace {
 // names, and this route ends the way the archive route did.
 const std::vector<std::string>& needles() {
     static const std::vector<std::string> value = {
-        std::string("TXT_") + "Message",
+        std::string("TXT_") + "Message",   // index 0: the one whose owner we want
         std::string("timerMessage") + "String",
         std::string("isTimerMessage") + "Low",
-        std::string("PAN_Textfield") + "Wrapper",
     };
     return value;
 }
@@ -96,83 +95,53 @@ bool ours(std::uintptr_t hit) {
 
 // joaat("countdown_timer"), so a record that stores the hash next to the name
 // can be recognised.
-constexpr std::uint32_t kCountdownTimerHash = 0x75A48961u;  // joaat("countdown_timer")
-
-// Everything worth knowing about the table, in one pass.
+// What we are trying to reach: the parsed UIText whose name is TXT_Message and
+// whose RawText is still the editor's placeholder.
 //
-// Three questions: what else is in the blob, does anything point into it, and
-// are those pointers evenly spaced. Even spacing is what turns "a heap of
-// strings" into "an array of records", and the stride is the record size.
-void dissect(std::uintptr_t hit, std::uintptr_t region, SIZE_T size) {
-    constexpr std::size_t kWindow = 4096;
-    static std::vector<char> window;
-    window.assign(2 * kWindow, 0);
-    const std::uintptr_t start = hit - kWindow;
-    if (!copy_window(start, window.data(), window.size())) {
-        logger::info("tocprobe:   window unreadable");
-        return;
-    }
+// The name lives in its own allocation, so the object is whatever points at it.
+// This finds those pointers and shows what sits beside them -- specifically any
+// neighbouring pointer that leads to a short readable string, because the text
+// member should be one of them.
+constexpr const char* kOwned = "TXT_Message";
+constexpr std::size_t kMaxOwners = 8;
+constexpr std::size_t kMaxPointers = 12;
+constexpr std::ptrdiff_t kAround = 128;
 
-    logger::info("tocprobe:   --- strings around the hit ---");
-    std::string run;
-    std::size_t run_start = 0;
-    int printed = 0;
-    for (std::size_t i = 0; i < window.size() && printed < 60; ++i) {
-        const char c = window[i];
-        if (c >= 0x20 && c < 0x7f) {
-            if (run.empty()) {
-                run_start = i;
-            }
-            run.push_back(c);
-            continue;
-        }
-        if (run.size() >= 4) {
-            logger::info("tocprobe:     {:+6}  \"{}\"",
-                         static_cast<long long>(run_start) - static_cast<long long>(kWindow), run);
-            ++printed;
-        }
-        run.clear();
+// A short printable string at `address`, or empty.
+std::string text_at(std::uintptr_t address) {
+    char buffer[64]{};
+    if (address == 0 || !copy_window(address, buffer, sizeof(buffer))) {
+        return {};
     }
+    std::size_t i = 0;
+    while (i + 1 < sizeof(buffer) && buffer[i] >= 0x20 && buffer[i] < 0x7f) {
+        ++i;
+    }
+    if (i < 3 || buffer[i] != 0) {
+        return {};
+    }
+    return std::string(buffer, i);
+}
 
-    // Anything in the region pointing into the window is a candidate record.
-    logger::info("tocprobe:   --- pointers into it ---");
-    std::uintptr_t previous = 0;
-    int shown = 0;
-    static std::vector<char> whole;
-    const SIZE_T copy = size < 8u * 1024u * 1024u ? size : 8u * 1024u * 1024u;
-    whole.assign(copy, 0);
-    if (!copy_window(region, whole.data(), whole.size())) {
-        logger::info("tocprobe:     region unreadable");
-        return;
-    }
-    const std::uintptr_t low = start;
-    const std::uintptr_t high = start + window.size();
-    for (std::size_t i = 0; i + 8 <= whole.size() && shown < 40; i += 8) {
+// Everything around one pointer, read as qwords.
+void owner(std::uintptr_t at, std::uintptr_t name) {
+    logger::info("tocprobe:   owner candidate: pointer at 0x{:016X}", at);
+    for (std::ptrdiff_t offset = -kAround; offset <= kAround; offset += 8) {
         std::uintptr_t value = 0;
-        std::memcpy(&value, whole.data() + i, sizeof(value));
-        if (value < low || value >= high) {
+        char raw[8]{};
+        if (!copy_window(static_cast<std::uintptr_t>(static_cast<std::ptrdiff_t>(at) + offset), raw,
+                         sizeof(raw))) {
             continue;
         }
-        const std::uintptr_t at = region + i;
-        logger::info("tocprobe:     at 0x{:016X} -> +{}{}", at,
-                     static_cast<long long>(value) - static_cast<long long>(hit),
-                     previous != 0 ? std::string("   stride ") + std::to_string(at - previous) : "");
-        previous = at;
-        ++shown;
-    }
-
-    logger::info("tocprobe:   --- hash 0x{:08X} in the region ---", kCountdownTimerHash);
-    int hashes = 0;
-    for (std::size_t i = 0; i + 4 <= whole.size() && hashes < 8; i += 4) {
-        std::uint32_t value = 0;
-        std::memcpy(&value, whole.data() + i, sizeof(value));
-        if (value == kCountdownTimerHash) {
-            logger::info("tocprobe:     at 0x{:016X}", region + i);
-            ++hashes;
+        std::memcpy(&value, raw, sizeof(value));
+        if (value == name) {
+            logger::info("tocprobe:     {:+5}  -> the name itself", offset);
+            continue;
         }
-    }
-    if (hashes == 0) {
-        logger::info("tocprobe:     not present -- the name is not stored beside its hash here");
+        const std::string text = text_at(value);
+        if (!text.empty()) {
+            logger::info("tocprobe:     {:+5}  -> \"{}\"", offset, text);
+        }
     }
 }
 
@@ -248,6 +217,50 @@ bool wait_for_key() {
     return false;
 }
 
+// Every qword in the searchable regions equal to one of `targets`.
+void find_pointers(const std::vector<std::uintptr_t>& targets) {
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
+    auto address = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
+    const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
+    const DWORD started = GetTickCount();
+    std::size_t shown = 0;
+    static std::vector<char> buffer;
+
+    while (address < limit && shown < kMaxPointers) {
+        MEMORY_BASIC_INFORMATION info{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(address), &info, sizeof(info)) == 0) {
+            break;
+        }
+        const auto region = reinterpret_cast<std::uintptr_t>(info.BaseAddress);
+        const SIZE_T size = info.RegionSize;
+        if (size == 0 || GetTickCount() - started > kBudgetMs) {
+            break;
+        }
+        if (readable(info) && size <= kMaxRegion) {
+            buffer.assign(size, 0);
+            if (copy_window(region, buffer.data(), buffer.size())) {
+                for (std::size_t i = 0; i + 8 <= buffer.size() && shown < kMaxPointers; i += 8) {
+                    std::uintptr_t value = 0;
+                    std::memcpy(&value, buffer.data() + i, sizeof(value));
+                    for (std::uintptr_t target : targets) {
+                        if (value == target) {
+                            owner(region + i, target);
+                            ++shown;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        address = region + size;
+    }
+    if (shown == 0) {
+        logger::info("tocprobe:   nothing points at the name -- it is copied into the object, not"
+                     " referenced");
+    }
+}
+
 DWORD WINAPI thread(LPVOID parameter) {
     const auto delay_ms = static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(parameter));
     Sleep(delay_ms);
@@ -263,6 +276,7 @@ DWORD WINAPI thread(LPVOID parameter) {
     auto address = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
     const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
 
+    std::vector<std::uintptr_t> owners;
     const DWORD started = GetTickCount();
     std::size_t looked_at = 0;
     unsigned long long bytes = 0;
@@ -302,9 +316,10 @@ DWORD WINAPI thread(LPVOID parameter) {
                              needles()[static_cast<std::size_t>(which)], hit, region, size / 1024,
                              info.Protect);
                 neighbourhood(hit);
-                if (first) {
-                    dissect(hit, region, size);
+                if (which == 0 && owners.size() < kMaxOwners) {
+                    owners.push_back(hit);
                 }
+                (void)first;
             }
         }
         address = region + size;
@@ -313,6 +328,12 @@ DWORD WINAPI thread(LPVOID parameter) {
     logger::info("tocprobe: {} hit(s); {} regions, {:.1f} MB, {:.1f} s", hits, looked_at,
                  static_cast<double>(bytes) / (1024.0 * 1024.0),
                  static_cast<double>(GetTickCount() - started) / 1000.0);
+    if (!owners.empty()) {
+        logger::info("=== tocprobe: who points at \"{}\" ({} address(es)) ===", kOwned,
+                     owners.size());
+        find_pointers(owners);
+    }
+
     if (hits == 0) {
         logger::info("tocprobe: nothing. Either the archive is not mounted yet, or its names are"
                      " not kept as text once the table is built.");
