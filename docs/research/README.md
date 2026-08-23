@@ -724,3 +724,39 @@ throughout.
 Two conditions on that: the replacement path can be no longer than the original,
 and it only holds for callers that pass a writable buffer. Both are checkable
 before a line of the redirect is written.
+
+### Measured: the device layer is the wrong altitude
+
+The probe answered all three questions, and then a fourth nobody had asked.
+
+**`GetDevice` is affordable to hook.** 60334 calls over a session, but only
+0 to 8 per ten seconds once in play -- the crowd is all during loading.
+
+**The path buffer is writable**, 1083 of 1089 samples, so a hook could rewrite a
+path in place instead of implementing the 43-slot interface.
+
+**And the widget archive does come past**, in both forms:
+
+```
+"platform:/data/ui/widgets.rpf"     -> 0x00007FF6C622BD80   (static device)
+"update:/x64/data/ui/widgets.rpf"   -> 0x000001A7AA186A70   (heap device)
+```
+
+**But nothing inside an archive ever does.** 655 `.rpf` paths in one session and
+not one under `widgets/`. Hooking the packfile device's `Open` at vtable `+0x48`
+confirmed it from the other side: 44 calls, every one of them opening another
+archive.
+
+That is not a gap in the probe, it is how RAGE works. Once an RPF is mounted its
+contents are addressed by hash through the streaming system, not by name -- which
+is why OpenIV shows hashes for RPF8 entries, why widget *names* were in memory
+today but never widget *paths*, and why the parser never saw a widget `.ymt`.
+
+**So a path-based redirect cannot reach a file inside an archive at all.** Not
+difficult -- excluded by the architecture. Whatever Lenny's Mod Loader does, it
+does at the streaming layer; its own description says "hashed replacement files",
+and `RpfStreamer` reaches for the same place with
+`rage::strPackfileManager::AddImageToList` and `LoadRpf`.
+
+That is the altitude a redirect would have to work at, and it is a bigger
+subsystem than the device layer would have been.
