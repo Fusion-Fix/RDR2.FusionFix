@@ -371,6 +371,66 @@ void find_pointers(const std::vector<std::uintptr_t>& targets) {
     }
 }
 
+// The placeholder, as a string object rather than as loose text.
+//
+// The dump settled the layout: a string is a 32-byte record with the text held
+// inline when it fits, its length at +16 and its capacity at +24. "TXT_Message"
+// sat inline at +32 with 11 and 15 beside it; "timerMessageString", at 18
+// characters, had a pointer instead.
+//
+// "Message" is seven characters, so it is always inline -- which is why five
+// runs of looking for pointers to it found nothing. As a record it is exact:
+//
+//     "Message " ........ len == 7 ........ cap == 15
+//
+// Nothing else in the process looks like that by accident.
+void find_placeholder() {
+    logger::info("=== tocprobe: the placeholder as a string record ===");
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
+    auto address = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
+    const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
+    const DWORD started = GetTickCount();
+    std::size_t found = 0;
+    static std::vector<char> buffer;
+
+    while (address < limit && found < 8) {
+        MEMORY_BASIC_INFORMATION info{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(address), &info, sizeof(info)) == 0) {
+            break;
+        }
+        const auto region = reinterpret_cast<std::uintptr_t>(info.BaseAddress);
+        const SIZE_T size = info.RegionSize;
+        if (size == 0 || GetTickCount() - started > kBudgetMs) {
+            break;
+        }
+        if (readable(info) && size <= kMaxRegion && size > 32) {
+            buffer.assign(size, 0);
+            if (copy_window(region, buffer.data(), buffer.size())) {
+                for (std::size_t i = 0; i + 32 <= buffer.size() && found < 8; i += 8) {
+                    if (std::memcmp(buffer.data() + i, "Message", 8) != 0) {
+                        continue;
+                    }
+                    std::uint64_t length = 0;
+                    std::uint64_t capacity = 0;
+                    std::memcpy(&length, buffer.data() + i + 16, sizeof(length));
+                    std::memcpy(&capacity, buffer.data() + i + 24, sizeof(capacity));
+                    if (length != 7 || capacity != 15) {
+                        continue;
+                    }
+                    ++found;
+                    logger::info("tocprobe:   string record at 0x{:016X}", region + i);
+                    raw(region + i);
+                }
+            }
+        }
+        address = region + size;
+    }
+    if (found == 0) {
+        logger::info("tocprobe:   no record matches -- the placeholder is not held this way");
+    }
+}
+
 DWORD WINAPI thread(LPVOID parameter) {
     const auto delay_ms = static_cast<DWORD>(reinterpret_cast<std::uintptr_t>(parameter));
     Sleep(delay_ms);
@@ -438,6 +498,8 @@ DWORD WINAPI thread(LPVOID parameter) {
     logger::info("tocprobe: {} hit(s); {} regions, {:.1f} MB, {:.1f} s", hits, looked_at,
                  static_cast<double>(bytes) / (1024.0 * 1024.0),
                  static_cast<double>(GetTickCount() - started) / 1000.0);
+    find_placeholder();
+
     if (!owners.empty()) {
         logger::info("=== tocprobe: who points at \"{}\" ({} address(es)) ===", kOwned,
                      owners.size());
