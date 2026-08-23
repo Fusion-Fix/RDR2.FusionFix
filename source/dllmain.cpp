@@ -523,14 +523,13 @@ DWORD WINAPI worker(LPVOID) {
 
     datafiles::init(module.base);
 
-    parseprobe::init(module.base, config::current().probe_parser);
+    parseprobe::init(module.base);
 
-    // Diagnostic, off unless asked for. It waits for F10 rather than a clock:
-    // the widget is parsed when the game first needs it, and only the player can
-    // tell when that has happened.
-    if (config::current().probe_rpf_names) {
-        tocprobe::run(20 * 1000);
-    }
+    // Both compile to nothing without --with-research-tools. They are scaffolding
+    // for one investigation, not features, and an ini key for them only invites
+    // shipping them by accident -- or, twice today, testing the wrong build
+    // because the ini did not travel with the plugin.
+    tocprobe::run(20 * 1000);
 
     if (const std::uintptr_t anchor = scan_until_found(module); anchor != 0) {
         const std::uintptr_t weight = anchor + patterns::letterbox::kWeight;

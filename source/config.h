@@ -31,10 +31,6 @@ struct Settings {
     // Reads only, and calls into the game to do it. Not something to have on
     // while playing, and off unless the ini says otherwise.
     bool skip_main_menu = false;
-    // Diagnostic: look for a mounted archive's name table. See source/tocprobe.h.
-    bool probe_rpf_names = false;
-    // Diagnostic: watch RAGE's generic parser. See source/parseprobe.h.
-    bool probe_parser = false;
     bool dump_boot_flow = false;
 
     // Skip the legal screen on startup.

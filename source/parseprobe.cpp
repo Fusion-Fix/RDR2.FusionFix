@@ -70,11 +70,10 @@ char parse_detour(void* context, const char* path, int a, void* descriptor, void
 
 }  // namespace
 
-void init(std::uintptr_t module_base, bool enabled) {
-    if (!enabled) {
-        return;
-    }
-
+void init(std::uintptr_t module_base) {
+#ifndef RDR2FF_RESEARCH_TOOLS
+    (void)module_base;
+#else
     const std::string version = mem::main_module_version();
     if (version != kKnownVersion) {
         logger::info("parse: RDR2.exe is {} and the parser's address is only known for {}"
@@ -93,6 +92,7 @@ void init(std::uintptr_t module_base, bool enabled) {
     logger::info("parse: parser hooked at +0x{:X}, logging the first {} calls and anything about"
                  " widgets or timers",
                  kParse, kFreeLines);
+#endif
 }
 
 }  // namespace parseprobe

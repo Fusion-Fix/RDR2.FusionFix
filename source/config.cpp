@@ -122,18 +122,6 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
                 settings.skip_main_menu = parsed;
                 logger::info("config:   SkipMainMenu = {}", parsed ? "true" : "false");
             }
-        } else if (key == "probrpfnames" || key == "probperpfnames" || key == "proberpfnames") {
-            bool parsed = false;
-            if (parse_bool(value, parsed)) {
-                settings.probe_rpf_names = parsed;
-                logger::info("config:   ProbeRpfNames = {}", parsed ? "true" : "false");
-            }
-        } else if (key == "probeparser") {
-            bool parsed = false;
-            if (parse_bool(value, parsed)) {
-                settings.probe_parser = parsed;
-                logger::info("config:   ProbeParser = {}", parsed ? "true" : "false");
-            }
         } else if (key == "dumpbootflow") {
             bool parsed = false;
             if (parse_bool(value, parsed)) {

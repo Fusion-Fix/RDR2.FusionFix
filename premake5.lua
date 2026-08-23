@@ -1,4 +1,9 @@
 newoption {
+    trigger     = "with-research-tools",
+    description = "Build the diagnostic probes into the plugin. Off for anything shipped.",
+}
+
+newoption {
     trigger     = "with-version",
     value       = "STRING",
     description = "Current version",
@@ -97,6 +102,9 @@ project "RDR2.FusionFix"
    defines { "rsc_FileVersion_REVISION=" .. revision }
    defines { "rsc_FileVersion=\"" .. major .. "." .. minor .. "." .. build .. "\"" }
    defines { "rsc_ProductVersion=\"" .. productVersion .. "\"" }
+   if _OPTIONS["with-research-tools"] then
+      defines { "RDR2FF_RESEARCH_TOOLS" }
+   end
    defines { "rsc_GitSHA1=\"" .. githash .. "\"" }
    defines { "rsc_GitSHA1W=L\"" .. githash .. "\"" }
    defines { "_CRT_SECURE_NO_WARNINGS" }

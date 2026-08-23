@@ -19,6 +19,7 @@
 // countdown timer, the address it was told to fill.
 namespace parseprobe {
 
-void init(std::uintptr_t module_base, bool enabled);
+// Compiles to nothing without RDR2FF_RESEARCH_TOOLS.
+void init(std::uintptr_t module_base);
 
 }  // namespace parseprobe

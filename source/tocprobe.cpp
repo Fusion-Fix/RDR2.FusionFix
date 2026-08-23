@@ -526,12 +526,16 @@ DWORD WINAPI thread(LPVOID parameter) {
 }  // namespace
 
 void run(unsigned int delay_ms) {
+#ifndef RDR2FF_RESEARCH_TOOLS
+    (void)delay_ms;
+#else
     if (HANDLE handle = CreateThread(nullptr, 0, thread,
                                      reinterpret_cast<LPVOID>(
                                          static_cast<std::uintptr_t>(delay_ms)),
                                      0, nullptr)) {
         CloseHandle(handle);
     }
+#endif
 }
 
 }  // namespace tocprobe
