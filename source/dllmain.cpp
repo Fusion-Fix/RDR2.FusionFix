@@ -14,6 +14,7 @@
 #include "bars.h"
 #include "bootflow.h"
 #include "datafiles.h"
+#include "deviceprobe.h"
 #include "parseprobe.h"
 #include "tocprobe.h"
 #include "config.h"
@@ -524,6 +525,7 @@ DWORD WINAPI worker(LPVOID) {
     datafiles::init(module.base);
 
     parseprobe::init(module.base);
+    deviceprobe::init(module.base);
 
     // Both compile to nothing without --with-research-tools. They are scaffolding
     // for one investigation, not features, and an ini key for them only invites
