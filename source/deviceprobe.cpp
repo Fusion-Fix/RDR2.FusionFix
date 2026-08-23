@@ -45,6 +45,24 @@ std::atomic<bool> g_draining{false};
 // Everything early, then only what could matter.
 constexpr unsigned long long kFreeLines = 400;
 
+// The packfile device behind widgets.rpf, and its Open.
+//
+// GetDevice only ever sees archives, never the files inside them: 655 .rpf paths
+// and not one under widgets/. So the individual widget files are read through
+// the mounted archive's own device -- the pointer GetDevice hands back for
+// "update:/x64/data/ui/widgets.rpf". Its vtable carries Open at +0x48, and that
+// is where a file-level redirect would sit.
+//
+// The vtable belongs to the packfile class, so hooking it catches every archive,
+// not just this one. Hence the filter and the ring: it is a hot function.
+constexpr std::size_t kOpenSlot = 0x48 / sizeof(void*);
+
+using OpenFn = std::intptr_t (*)(void*, const char*);
+OpenFn g_open_original = nullptr;
+std::atomic<void*> g_packfile{nullptr};
+std::atomic<bool> g_open_hooked{false};
+std::atomic<unsigned long long> g_opens{0};
+
 bool worth_keeping(const char* path) {
     static const char* kWords[] = {"widget", "countdown", "ui/", "ui\\"};
     for (const char* word : kWords) {
@@ -75,6 +93,9 @@ void* get_device_detour(char* path, std::uintptr_t a, std::uintptr_t b, std::uin
         char buffer[kPathLength]{};
         if (copy_path(path, buffer, sizeof(buffer))) {
             const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
+            if (std::strstr(buffer, "widgets.rpf") != nullptr && device != nullptr) {
+                g_packfile.store(device, std::memory_order_relaxed);
+            }
             if (call < kFreeLines || worth_keeping(buffer)) {
                 const unsigned long long index =
                     g_written.fetch_add(1, std::memory_order_relaxed) % kRing;
@@ -102,6 +123,54 @@ const char* storage(std::uintptr_t address) {
     return "read-only";
 }
 
+std::intptr_t open_detour(void* device, const char* path) {
+    if (path != nullptr) {
+        char buffer[kPathLength]{};
+        if (copy_path(path, buffer, sizeof(buffer))) {
+            const unsigned long long call = g_opens.fetch_add(1, std::memory_order_relaxed);
+            if (call < kFreeLines || worth_keeping(buffer)) {
+                const unsigned long long index =
+                    g_written.fetch_add(1, std::memory_order_relaxed) % kRing;
+                std::memcpy(g_ring[index].path, buffer, sizeof(buffer));
+                g_ring[index].buffer = 0;  // marks an Open rather than a GetDevice
+                g_ring[index].device = reinterpret_cast<std::uintptr_t>(device);
+            }
+        }
+    }
+    return g_open_original(device, path);
+}
+
+// Installed from the drain thread, never from inside a detour.
+void hook_open_once() {
+    if (g_open_hooked.load(std::memory_order_relaxed)) {
+        return;
+    }
+    void* device = g_packfile.load(std::memory_order_relaxed);
+    if (device == nullptr) {
+        return;
+    }
+    void* target = nullptr;
+    __try {
+        auto* vtable = *reinterpret_cast<void***>(device);
+        target = vtable[kOpenSlot];
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_open_hooked.store(true, std::memory_order_relaxed);
+        logger::info("device: could not read the packfile vtable");
+        return;
+    }
+    g_open_hooked.store(true, std::memory_order_relaxed);
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&open_detour),
+                      reinterpret_cast<void**>(&g_open_original)) != MH_OK ||
+        MH_EnableHook(target) != MH_OK) {
+        logger::info("device: hooking the packfile Open at 0x{:016X} failed",
+                     reinterpret_cast<std::uintptr_t>(target));
+        return;
+    }
+    logger::info("device: packfile Open hooked at 0x{:016X} (device 0x{:016X})",
+                 reinterpret_cast<std::uintptr_t>(target),
+                 reinterpret_cast<std::uintptr_t>(device));
+}
+
 DWORD WINAPI drain(LPVOID) {
     unsigned long long last_reported = 0;
     DWORD last_time = GetTickCount();
@@ -115,17 +184,23 @@ DWORD WINAPI drain(LPVOID) {
         }
         for (; read < written; ++read) {
             const Slot& slot = g_ring[read % kRing];
-            logger::info("device: \"{}\"  len {}  {}  -> 0x{:016X}", slot.path,
-                         std::strlen(slot.path), storage(slot.buffer), slot.device);
+            if (slot.buffer == 0) {
+                logger::info("open: \"{}\"  from device 0x{:016X}", slot.path, slot.device);
+            } else {
+                logger::info("device: \"{}\"  len {}  {}  -> 0x{:016X}", slot.path,
+                             std::strlen(slot.path), storage(slot.buffer), slot.device);
+            }
         }
         g_read.store(read, std::memory_order_relaxed);
+        hook_open_once();
 
         // How hot is this really?
         const unsigned long long calls = g_calls.load(std::memory_order_relaxed);
         const DWORD now = GetTickCount();
         if (now - last_time >= 10000) {
-            logger::info("device: {} calls so far, {} in the last {} s", calls,
-                         calls - last_reported, (now - last_time) / 1000);
+            logger::info("device: {} GetDevice, {} Open ({} new) in the last {} s", calls,
+                         g_opens.load(std::memory_order_relaxed), calls - last_reported,
+                         (now - last_time) / 1000);
             last_reported = calls;
             last_time = now;
         }
