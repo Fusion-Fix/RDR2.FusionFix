@@ -164,9 +164,10 @@ On RDR2 it appears to shift spawn priorities instead, so raising it may change
 what spawns rather than only preventing a crash. That wants measuring, not
 assuming.
 
-**Licence.** `HeapAdjusterRDR2` is GPL-3 and this repository is MIT. The
-signature above is a description of the game's bytes and not the mod's work, but
-the code must be written here rather than copied, and the finding credited.
+**Licence.** `HeapAdjusterRDR2` is GPL-3 and so is this repository, so there is
+no incompatibility to work around. The code should still be written here rather
+than pasted -- the signature is a description of the game's bytes, and the rest
+is fifteen lines -- and the finding credited either way.
 
 ## Deliberately not on this list
 

@@ -1,16 +1,37 @@
-# RDR2.FusionFix
+[![Build](https://github.com/Fusion-Fix/RDR2.FusionFix/actions/workflows/msvc.yml/badge.svg)](https://github.com/Fusion-Fix/RDR2.FusionFix/actions)
+
+<p align="center">
+  <a href="https://github.com/Fusion-Fix/RDR2.FusionFix" target="_blank">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+      <img width="600" src="docs/logo.png" alt="fusionFIX for Red Dead Redemption II">
+    </picture>
+  </a>
+  <br /><br />
+  <a href="https://discord.gg/2ckFCS572Z" target="_blank"><img width="200" src="https://raw.githubusercontent.com/ThirteenAG/GTAIV.EFLC.FusionFix/refs/heads/master/installer/discord.svg"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://t.me/fusionfix" target="_blank"><img width="200" src="https://raw.githubusercontent.com/ThirteenAG/GTAIV.EFLC.FusionFix/refs/heads/master/installer/telegram.svg"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://www.youtube.com/@FusionFix10" target="_blank"><img width="200" src="https://raw.githubusercontent.com/ThirteenAG/GTAIV.EFLC.FusionFix/refs/heads/master/installer/youtube.svg"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://x.com/fusionfix10" target="_blank"><img width="200" src="https://raw.githubusercontent.com/ThirteenAG/GTAIV.EFLC.FusionFix/refs/heads/master/installer/x.svg"></a>
+</p>
 
 Fixes for Red Dead Redemption 2, applied at runtime. No game files are modified.
+Also available for [GTA IV: The Complete Edition](https://github.com/ThirteenAG/GTAIV.EFLC.FusionFix#readme)
+and [Max Payne 3](https://github.com/ThirteenAG/MaxPayne3.FusionFix#readme).
 
 Ultrawide support is the bulk of it today; the list below is meant to grow.
 
 ## Install
 
-Extract the release archive into the game folder, next to `RDR2.exe`. It
-already contains the ASI loader, so there is nothing else to download.
+> [!NOTE]
+> **Download**: [RDR2.FusionFix](https://github.com/Fusion-Fix/RDR2.FusionFix/releases/latest/download/RDR2.FusionFix.zip)
+>
+> Unpack the archive into your **Red Dead Redemption 2** root directory, next to
+> `RDR2.exe`. The ASI loader is included, so there is nothing else to download.
 
-That is all. The `.ini` lands next to the plugin and only matters wider than
-21:9.
+The `.ini` lands next to the plugin and only matters wider than 21:9.
 
 The loader ships as `version.dll` rather than `dinput8.dll` on purpose:
 ScriptHookRDR2 occupies the `dinput8.dll` slot, and taking it would break it.
@@ -177,6 +198,8 @@ because the measurement said they did not help. Those are written up in
 limits — so the reasoning can be checked rather than taken on trust.
 
 ## Credits
+
+Logo by **Ash_735**.
 
 The two signatures used to locate the letterbox state were lifted from
 `RDR2NoBlackBars.asi`, which carries them as plaintext strings in its binary.
