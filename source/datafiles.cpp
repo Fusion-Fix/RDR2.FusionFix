@@ -187,19 +187,12 @@ void resolve_detour(void* content, void* setup) {
 
 }  // namespace
 
-void init(std::uintptr_t module_base, bool restore_sack_animation) {
+void init(std::uintptr_t module_base) {
     g_declines.clear();
-
-    if (restore_sack_animation) {
-        g_declines.push_back(
-            {"dlc_content_extra_platform:/anim/ingame/clip_amb_wander.rpf",
-             "dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf",
-             "the base game's sack carry animation stands"});
-    }
-
-    if (g_declines.empty()) {
-        return;
-    }
+    g_declines.push_back(
+        {"dlc_content_extra_platform:/anim/ingame/clip_amb_wander.rpf",
+         "dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf",
+         "the base game's sack carry animation stands"});
 
     const std::string version = mem::main_module_version();
     if (version != kKnownVersion) {

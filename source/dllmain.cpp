@@ -519,7 +519,7 @@ DWORD WINAPI worker(LPVOID) {
     bootflow::init(module.base, config::current().skip_intro,
                    config::current().dump_boot_flow);
 
-    datafiles::init(module.base, config::current().restore_sack_animation);
+    datafiles::init(module.base);
 
     if (const std::uintptr_t anchor = scan_until_found(module); anchor != 0) {
         const std::uintptr_t weight = anchor + patterns::letterbox::kWeight;

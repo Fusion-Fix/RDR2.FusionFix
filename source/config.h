@@ -30,9 +30,6 @@ struct Settings {
     //
     // Reads only, and calls into the game to do it. Not something to have on
     // while playing, and off unless the ini says otherwise.
-    // Keeps the base game's sack carry animation by declining the DLC pack's
-    // replacement. See source/datafiles.h.
-    bool restore_sack_animation = false;
     bool dump_boot_flow = false;
 
     // Skip the legal screen on startup.
