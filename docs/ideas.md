@@ -220,6 +220,45 @@ clip_amb_wander                                ->  0xF0C3C096
 dlc_content_extra                              ->  0xF9D7DA87
 ```
 
+**The pack says how it mounts, and it is friendlier than expected.** From
+`setup2.xml` and `content.xml` inside `dlc_content_extra`:
+
+```
+setup2.xml   group INIT_LEVEL_WITH_MAP_UNLOADED
+               -> change set DLC_CONTENT_EXTRA_ANIM
+content.xml  DLC_CONTENT_EXTRA_ANIM / filesToEnable
+               -> dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf
+                  (RPF_FILE, overlay=true, persistent=true, CONTENTS_ANIMATION)
+```
+
+`%PLATFORM%` resolves to `x64` at runtime. `overlay=true` confirms it lays over
+the base file rather than adding anything new.
+
+The part that matters: **every `<Item>` in `content.xml` is declared
+`<disabled value="true"/>`**, and a change set switches it on afterwards through
+`filesToEnable`. Disabled is the shipped state of every one of these files. So
+the intervention is not "deny the game a resource it expects" -- it is
+"don't perform one of the twenty enables in this change set", leaving that file
+in the state the data itself declares by default. Its nineteen siblings are
+unaffected, and the base game's `anim_0.rpf` copy stays authoritative because
+nothing overlays it.
+
+That is a considerably smaller thing than blocking a mount, and it is the same
+shape as the intercept SkipIntro already uses: catch a name on its way through,
+and answer differently.
+
+Hashes the runtime is likely to work with:
+
+```
+dlc_content_extra:/x64/anim/ingame/clip_amb_wander.rpf   ->  0xE782EC27
+dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf -> 0xDFF05327
+DLC_CONTENT_EXTRA_ANIM                                   ->  0xE4662408
+INIT_LEVEL_WITH_MAP_UNLOADED                             ->  0xCAF1A0FB
+```
+
+Blocking the change set itself would be wrong: it carries twenty animation
+files, and only one of them is in question.
+
 **Why it would be worth more than one sack.** The feature is not "fix the corn
 sack", it is "decline an asset a title update introduced". Every regression of
 that shape becomes revertible at runtime, which is this project's whole approach
