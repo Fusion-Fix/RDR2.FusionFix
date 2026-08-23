@@ -542,3 +542,40 @@ The change-set group names are literals too, hashed once into globals at startup
 `INIT_LEVEL_WITH_MAP_UNLOADED` at `.rdata` RVA `0x343EBD8`, its hash stored at
 module `+0xA47EF4`. Nothing reads that global in the dump, so whatever consumes
 it was still encrypted when the image was taken.
+
+### What the read-only run actually showed, and why the first attempt was doomed
+
+The resolver at `+0xE3BAB4` is called **once per content source** -- 64 times in
+one boot, with `content` stepping through an array in strides of `0xC8`. It is
+not called once with the whole of a pack's `content.xml`, which is what the
+first intervention assumed.
+
+Of the lists it walks, only `+0x40` was ever populated, holding already-resolved
+filenames. The pack prefixes in one boot to the main menu:
+
+| entries | pack |
+|---|---|
+| 341 | `dlc_patchPack001_platform:/` |
+| 213 | `dlc_patchPack002_platform:/` |
+| 182 | `dlc_patchpack006_platform:/` |
+| 91 | `platform:/` |
+| 16 | `update:/` |
+
+And there, at index 13 of a 110-entry list:
+
+```
+dlc_patchPack002_platform:/anim/ingame/clip_amb_wander.rpf
+```
+
+**`dlc_content_extra` is not the pack that wins.** Patch packs mount after
+content packs, so `patchpack002`'s copy of the clip dictionary overrides both the
+base game's and `dlc_content_extra`'s. Declining the `dlc_content_extra` entry
+could never have changed the animation, whatever else had gone right.
+
+The two-hit search that started this -- `anim_0.rpf` and `dlc_content_extra` --
+was simply incomplete. There is at least a third copy, and `patchpack002` also
+carries 26 other `anim/ingame` overrides in the same list.
+
+What this makes clear for anything built here later: the question is never "which
+pack contains the file" but "which pack is last", and the answer has to come from
+the running game rather than from a file search.
