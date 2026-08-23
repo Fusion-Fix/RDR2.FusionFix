@@ -697,3 +697,30 @@ game's own virtual path and what GTAIV.EFLC.FusionFix already ships:
 ```
 update/x64/data/ui/widgets/core/countdown_timer.ymt
 ```
+
+### The device vtable, so far
+
+Three slots identified, each from a different call site:
+
+| slot | what it does | seen in |
+|---|---|---|
+| `+0x48` | **Open** -- returns a handle, `-1` on failure | the open path |
+| `+0xd8` | **CreateDirectory** | the directory-tree walker |
+| `+0x158` | **GetAttributes** -- `-1` when the file is not there | the exists check |
+
+`Open` returns into a stream record of 0x30 bytes: device at `+0x00`, handle at
+`+0x08`, a 4 KB buffer at `+0x10`, its size at `+0x28`.
+
+Slot `0x158` is number 43, so this is a large interface. Implementing all of it
+would be a lot of work for a redirect.
+
+**A shortcut worth testing before building any of that.** `GetDevice` takes its
+path as `char*`, not `const char*`, and both call sites seen so far hand it a
+writable local `char[256]`. So a hook could rewrite the path in place to a real
+Windows file and let the original `GetDevice` resolve it to the local file
+system device -- no vtable to implement, the game uses its own device
+throughout.
+
+Two conditions on that: the replacement path can be no longer than the original,
+and it only holds for callers that pass a writable buffer. Both are checkable
+before a line of the redirect is written.
