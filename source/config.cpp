@@ -116,6 +116,12 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
                 settings.skip_intro = parsed;
                 logger::info("config:   SkipIntro = {}", parsed ? "true" : "false");
             }
+        } else if (key == "huntdatafiles") {
+            bool parsed = false;
+            if (parse_bool(value, parsed)) {
+                settings.hunt_data_files = parsed;
+                logger::info("config:   HuntDataFiles = {}", parsed ? "true" : "false");
+            }
         } else if (key == "dumpbootflow") {
             bool parsed = false;
             if (parse_bool(value, parsed)) {

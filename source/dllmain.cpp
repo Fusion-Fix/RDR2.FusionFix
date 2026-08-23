@@ -13,6 +13,7 @@
 
 #include "bars.h"
 #include "bootflow.h"
+#include "datafiles.h"
 #include "config.h"
 #include "dump.h"
 #include "fov.h"
@@ -517,6 +518,13 @@ DWORD WINAPI worker(LPVOID) {
     // entirely when the setting is off.
     bootflow::init(module.base, config::current().skip_intro,
                    config::current().dump_boot_flow);
+
+    // Diagnostic only, off unless asked for. Fifteen minutes, because the change
+    // set that enables the file runs when a level loads -- the player has to get
+    // that far before there is anything to watch.
+    if (config::current().hunt_data_files) {
+        datafiles::hunt(module.base, 15 * 60 * 1000);
+    }
 
     if (const std::uintptr_t anchor = scan_until_found(module); anchor != 0) {
         const std::uintptr_t weight = anchor + patterns::letterbox::kWeight;
