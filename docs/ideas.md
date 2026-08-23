@@ -263,8 +263,38 @@ sack redirect -- correct the parsed structure, leave the input alone -- and it
 keeps the label working for the content that does supply a message, which
 restoring the old file would throw away.
 
-**What is still unknown** is whether the parsed widget keeps `TXT_Message` and
-`timerMessageString` as text or only as hashes. The probe is pointed at them.
+**Closed on 2026-08-23, after eight diagnostic runs.** The parsed widget is
+reachable and its structure is now known; the text is not there.
+
+What was established, and is worth keeping:
+
+- **Parsed widgets keep names as text.** `TXT_Message`, `timerMessageString`,
+  `isTimerMessageLow` and `PAN_TextfieldWrapper` are all in memory verbatim while
+  a countdown is on screen.
+- **Strings in this engine are 32-byte records with a small-string
+  optimisation**: text inline when it fits, a pointer when it does not, length at
+  +16 and capacity at +24. `TXT_Message` sat inline with 11 and 15 beside it;
+  `timerMessageString`, at eighteen characters, had a pointer and a capacity of
+  31.
+- **Bindings are held by something.** One owner of `timerMessageString` was
+  found, with `isTimerMessageLow` 64 bytes further on -- binding records at a
+  stride of 64, exactly the two `MemberBindings` the XML gives `TXT_Message`.
+- **The placeholder is not in memory.** Searched byte for byte in both spellings,
+  ASCII and UTF-16, across 2 GB. The only ASCII hit was `Message` inside
+  `TXT_Message`; the two UTF-16 hits belong to the graphics driver's API string
+  list. The text on screen is resolved some other way -- through the text system
+  by hash, or in a form no byte comparison reaches.
+
+So the remaining route is unchanged and unattractive: a general file redirect on
+the path every file open takes, for a cosmetic bug an existing LML mod already
+fixes.
+
+**What the eight runs are actually worth** is the structural knowledge above,
+none of which was known when this started, and a memory probe that works: bounded
+regions, a time budget, a hotkey instead of a clock, search terms assembled at
+runtime, and the process's own stack and allocations excluded by address. The
+first version of it scanned everything for four long strings and never finished a
+round. Three separate times a scan found its own output before that was fixed.
 
 The diagnostic itself is worth keeping in mind: the first version scanned every
 committed region for four long strings and never finished a round. Bounding it to
