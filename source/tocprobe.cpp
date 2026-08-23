@@ -453,6 +453,16 @@ void find_placeholder() {
                 // Both are looked for now, with no assumption about what holds
                 // them. If neither is anywhere in reach, the text is not in
                 // memory in any form this can see, and that is the end of it.
+                // Both hashes of the placeholder, as raw dwords.
+                //
+                // A complete pass over 10.9 GB found the word "Message" only
+                // inside longer identifiers -- BusySpinner.Message, script
+                // variable names, TXT_Message -- and in Windows' own audio
+                // strings. It is not in memory as a string of its own, so the
+                // widget holds it the way this engine holds everything else:
+                // hashed. joaat as written and joaat lowercased, since the
+                // engine uses both.
+                static const std::uint32_t kHashes[] = {0x8D1DF06Bu, 0x8A478F77u};
                 static const unsigned char kWide[] = {'M', 0, 'e', 0, 's', 0, 's', 0,
                                                       'a', 0, 'g', 0, 'e', 0, 0,   0};
                 std::size_t here = 0;
@@ -461,18 +471,29 @@ void find_placeholder() {
                      ++i) {
                     const bool wide = std::memcmp(buffer.data() + i, kWide, sizeof(kWide)) == 0;
                     const bool narrow = !wide && std::memcmp(buffer.data() + i, "Message", 8) == 0;
-                    if (!wide && !narrow) {
+                    bool hashed = false;
+                    if (!wide && !narrow && i + 4 <= buffer.size()) {
+                        std::uint32_t value = 0;
+                        std::memcpy(&value, buffer.data() + i, sizeof(value));
+                        for (std::uint32_t hash : kHashes) {
+                            if (value == hash) {
+                                hashed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!wide && !narrow && !hashed) {
                         continue;
                     }
                     ++found;
                     ++here;
                     logger::info("tocprobe:   {} \"Message\" at 0x{:016X}",
-                                 wide ? "UTF-16" : "ASCII", region + i);
+                                 hashed ? "hash" : (wide ? "UTF-16" : "ASCII"), region + i);
                     // Only the first of a region is worth 16 lines of hex.
                     if (here == 1) {
                         raw(region + i);
                     }
-                    i += sizeof(kWide);
+                    i += hashed ? 3 : sizeof(kWide);
                 }
             }
         }
