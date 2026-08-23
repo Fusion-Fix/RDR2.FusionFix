@@ -66,7 +66,7 @@ constexpr DWORD kProgressMs = 30u * 1000u;
 // "mid" and "wdmaud2" around them. A single noisy neighbourhood must not be able
 // to end the search; a region contributes a couple of hits and the scan moves
 // on.
-constexpr std::size_t kPerRegion = 2;
+constexpr std::size_t kPerRegion = 6;
 constexpr std::size_t kTotalHits = 400;
 
 bool readable(const MEMORY_BASIC_INFORMATION& info) {
@@ -462,7 +462,14 @@ void find_placeholder() {
                 // widget holds it the way this engine holds everything else:
                 // hashed. joaat as written and joaat lowercased, since the
                 // engine uses both.
-                static const std::uint32_t kHashes[] = {0x8D1DF06Bu, 0x8A478F77u};
+                // The sibling's placeholder too.
+                //
+                // The first hash hit sits at +0 of an object with a vtable at
+                // +16 -- a C++ instance, not a data table. The widget has a
+                // second text element right beside it, TXT_Timer, whose
+                // placeholder is "12:34". If that hash turns up in the same
+                // region with the same shape, the reading is settled.
+                static const std::uint32_t kHashes[] = {0x8D1DF06Bu, 0x8A478F77u, 0xBB773F46u};
                 static const unsigned char kWide[] = {'M', 0, 'e', 0, 's', 0, 's', 0,
                                                       'a', 0, 'g', 0, 'e', 0, 0,   0};
                 std::size_t here = 0;
@@ -489,6 +496,12 @@ void find_placeholder() {
                     ++here;
                     logger::info("tocprobe:   {} \"Message\" at 0x{:016X}",
                                  hashed ? "hash" : (wide ? "UTF-16" : "ASCII"), region + i);
+                    if (hashed) {
+                        std::uint32_t value = 0;
+                        std::memcpy(&value, buffer.data() + i, sizeof(value));
+                        logger::info("tocprobe:     0x{:08X} = joaat(\"{}\")", value,
+                                     value == 0xBB773F46u ? "12:34" : "Message");
+                    }
                     // Only the first of a region is worth 16 lines of hex.
                     if (here == 1) {
                         raw(region + i);
