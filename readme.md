@@ -11,7 +11,7 @@
   <a href="https://patreon.fusionfix.io/" target="_blank">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://fusionlegacyinitiative.com/sponsors-progress/sponsors-progress.svg">
-      <img width="100%" src="https://fusionlegacyinitiative.com/sponsors-progress/sponsors-progress-light.svg" alt="Fusion Fix sponsors progress">
+      <img width="100%" src="https://fusionlegacyinitiative.com/sponsors-progress/sponsors-progress-light-flat.svg" alt="Fusion Fix sponsors progress">
     </picture>
   </a>
   <br /><br />
