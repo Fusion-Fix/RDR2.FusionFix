@@ -404,3 +404,59 @@ The two that generalise:
 - **A diagnostic that cannot report its own progress is not a diagnostic.**
   Three scans stopped mid-run and the cause was read differently each time,
   because none of them logged where they had got to.
+
+## The DLC content path, from `setup2.xml` inwards
+
+Found on 2026-08-23, chasing the corn sack animation (see
+[ideas.md](../ideas.md)). Offsets are from the module base; the Ghidra image used
+here is based at `0x7FF6750A0000`.
+
+`"setup2.xml"` is one of the very few literals readable in `RDR2.exe` **on
+disk** -- `.rdata`, RVA `0x3441028`, outside anything Arxan encrypts. Four `lea`
+instructions reach it, and each one lands in a different part of the same chain:
+
+| `lea` at | in function | what it does |
+|---|---|---|
+| `+0xE2E307` | `+0xE2E168` | pack discovery |
+| `+0xE43C8D` | `+0xE433E8` | **parses `setup2.xml`** |
+| `+0xE451F5` | `+0xE4511C` | finds the `extra:/` device among the mounted ones |
+| `+0xE509D1` | `+0xE50978` | per-pack state machine |
+
+**Pack discovery**, `+0xE2E168`, takes a path and a kind:
+
+```c
+kind 0 or 2:  sprintf(buf, "%s/%s", path, "setup2.xml");
+              if (exists(buf) && !already_added(this, path)) { entry.type = 1; add(entry); }
+kind 1 or 3:  if (!exists(path)) sprintf(buf, "%sdlc.rpf", path);
+              ... entry.type = 2; entry.flags |= 8; add(entry);
+```
+
+So a pack is recognised either by having a `setup2.xml` or by being a bare
+`dlc.rpf`. Both forms end in the same list, through `+0xE2E0D8`.
+
+**The state machine**, `+0xE50978`, drives one pack through its states, kept at
+`this+0x1F0`. State 0 locates `setup2.xml` and hands it to the parser; state 1
+runs `+0xE4511C`, which walks the mounted devices, finds `extra:/`, and calls the
+same parser with the resolved path.
+
+Both routes converge on **`+0xE433E8`, the `setup2.xml` parser**. That is the
+door to everything else: `contentChangeSetGroups`, the change sets named there,
+and eventually the `filesToEnable` list that turns one overriding animation file
+on.
+
+### Why none of the other names could be found
+
+A scan of the whole module for `filesToEnable`, `changeSetName`,
+`contentChangeSets`, `dataFiles`, `disabledFiles`, `RPF_FILE`,
+`CONTENTS_ANIMATION` and `CDataFileMgr` found **none** of them, in twelve rounds
+spread over two minutes of a running game. `content.xml` exists as a string
+(`+0x3440D20`) but no `lea` reaches it.
+
+That is consistent with what the boot flow taught us: these files ship as RBF,
+Rockstar's binary XML, where element names are hashes rather than text. OpenIV
+converts them back to readable XML on export, which is why the file the pack
+contains looks like plain XML when you extract it.
+
+Consequence for anything built on this: the intercept cannot key on a name in
+the parser. It has to key on hashes, or sit at the point where a resolved
+filename is used.
