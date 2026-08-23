@@ -263,8 +263,22 @@ sack redirect -- correct the parsed structure, leave the input alone -- and it
 keeps the label working for the content that does supply a message, which
 restoring the old file would throw away.
 
-**Closed on 2026-08-23, after eight diagnostic runs.** The parsed widget is
-reachable and its structure is now known; the text is not there.
+**Reopened once more, from the other side.** Two things were wrong with closing
+it. The scan skips regions above 8 MB and anything not `MEM_PRIVATE` -- a cap
+introduced so it would finish at all -- so "not in memory" only ever meant "not
+in private committed regions up to 8 MB". And every attempt so far had been a
+search, when a hook was available all along: the generic parser found while
+following `setup2.xml`,
+
+```c
+parse(context, path, 0, typeDescriptor, out, 1)      // module +0x25DD50C
+```
+
+takes the path and the object it is about to fill. If widget `.ymt` go through
+it -- and in RAGE they normally do -- that hands over the moment, the filter and
+the object as an argument rather than as a search result.
+
+**What eight runs of searching established** is worth keeping either way.
 
 What was established, and is worth keeping:
 

@@ -33,6 +33,8 @@ struct Settings {
     bool skip_main_menu = false;
     // Diagnostic: look for a mounted archive's name table. See source/tocprobe.h.
     bool probe_rpf_names = false;
+    // Diagnostic: watch RAGE's generic parser. See source/parseprobe.h.
+    bool probe_parser = false;
     bool dump_boot_flow = false;
 
     // Skip the legal screen on startup.

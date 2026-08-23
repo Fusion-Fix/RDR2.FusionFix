@@ -14,6 +14,7 @@
 #include "bars.h"
 #include "bootflow.h"
 #include "datafiles.h"
+#include "parseprobe.h"
 #include "tocprobe.h"
 #include "config.h"
 #include "dump.h"
@@ -521,6 +522,8 @@ DWORD WINAPI worker(LPVOID) {
                    config::current().dump_boot_flow);
 
     datafiles::init(module.base);
+
+    parseprobe::init(module.base, config::current().probe_parser);
 
     // Diagnostic, off unless asked for. It waits for F10 rather than a clock:
     // the widget is parsed when the game first needs it, and only the player can
