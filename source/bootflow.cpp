@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "log.h"
 #include "mem.h"
@@ -33,7 +34,6 @@ using ParsePathFn = void (*)(void*, const char*);
 ParsePathFn g_original = nullptr;
 
 std::atomic<bool> g_log_paths{false};
-std::atomic<bool> g_skip{false};
 
 // What the boot is told instead of what the file says.
 //
@@ -51,17 +51,35 @@ struct Substitution {
     const char* to;
 };
 
-constexpr Substitution kSubstitutions[] = {
+constexpr Substitution kIntroSubstitutions[] = {
     {"^.^.legal_screen_activity_sentinel.stinger",
      "^.^.^.profile_flow_activity_sentinel.wait_for_profile"},
     {"^.legal_screen", "^.^.^.profile_flow_activity_sentinel.wait_for_profile"},
 };
 
+// Straight past the main menu into the story.
+//
+// The flow logged on 2026-08-23 reaches the menu as `landing_page_mp_or_sp`,
+// dresses it with `landing_camera_fader.landing_main.landing_filter`, settles on
+// `sp_menu`, and a click on Story parses `launch_sp`.
+//
+// All three of those arrive as bare names while the paths between them carry
+// `^.` prefixes, which says they are resolved against the same node -- so
+// `launch_sp` should be reachable from where `landing_page_mp_or_sp` is asked
+// for. Should. A name that exists is not the same as a name that resolves from
+// here, and getting that wrong is what put SkipIntro on a black screen twice.
+constexpr Substitution kMenuSubstitutions[] = {
+    {"landing_page_mp_or_sp", "launch_sp"},
+};
+
+// What is actually active, assembled from the settings.
+std::vector<Substitution> g_substitutions;
+
 void parse_detour(void* out, const char* path) {
     if (path != nullptr) {
         __try {
-            if (g_skip.load(std::memory_order_relaxed)) {
-                for (const auto& s : kSubstitutions) {
+            {
+                for (const auto& s : g_substitutions) {
                     if (std::strcmp(path, s.from) != 0) {
                         continue;
                     }
@@ -81,10 +99,18 @@ void parse_detour(void* out, const char* path) {
 
 }  // namespace
 
-void init(std::uintptr_t module_base, bool skip_intro, bool log_paths) {
-    g_skip.store(skip_intro, std::memory_order_relaxed);
+void init(std::uintptr_t module_base, bool skip_intro, bool skip_main_menu, bool log_paths) {
+    g_substitutions.clear();
+    if (skip_intro) {
+        g_substitutions.insert(g_substitutions.end(), std::begin(kIntroSubstitutions),
+                               std::end(kIntroSubstitutions));
+    }
+    if (skip_main_menu) {
+        g_substitutions.insert(g_substitutions.end(), std::begin(kMenuSubstitutions),
+                               std::end(kMenuSubstitutions));
+    }
     g_log_paths.store(log_paths, std::memory_order_relaxed);
-    if (!skip_intro && !log_paths) {
+    if (g_substitutions.empty() && !log_paths) {
         return;
     }
 
@@ -103,8 +129,11 @@ void init(std::uintptr_t module_base, bool skip_intro, bool log_paths) {
         logger::info("intro: hooking the path parser failed");
         return;
     }
-    logger::info("intro: path parser hooked, {}",
-                 skip_intro ? "skipping the startup screens" : "logging paths only");
+    logger::info("intro: path parser hooked, {} substitution(s){}", g_substitutions.size(),
+                 log_paths ? ", logging every path" : "");
+    for (const Substitution& s : g_substitutions) {
+        logger::info("intro:   \"{}\" -> \"{}\"", s.from, s.to);
+    }
 }
 
 }  // namespace bootflow

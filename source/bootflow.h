@@ -25,6 +25,6 @@ namespace bootflow {
 // `log_paths` additionally records every path the flow resolves, which is the
 // only way to see the boot's real structure -- the .ymt in the game files
 // describes a boot with one level fewer than the one that runs.
-void init(std::uintptr_t module_base, bool skip_intro, bool log_paths);
+void init(std::uintptr_t module_base, bool skip_intro, bool skip_main_menu, bool log_paths);
 
 }  // namespace bootflow

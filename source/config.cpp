@@ -116,6 +116,12 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
                 settings.skip_intro = parsed;
                 logger::info("config:   SkipIntro = {}", parsed ? "true" : "false");
             }
+        } else if (key == "skipmainmenu") {
+            bool parsed = false;
+            if (parse_bool(value, parsed)) {
+                settings.skip_main_menu = parsed;
+                logger::info("config:   SkipMainMenu = {}", parsed ? "true" : "false");
+            }
         } else if (key == "dumpbootflow") {
             bool parsed = false;
             if (parse_bool(value, parsed)) {

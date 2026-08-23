@@ -516,7 +516,7 @@ DWORD WINAPI worker(LPVOID) {
     // One hook on the function that resolves a flow link's target path, and
     // one substitution. It reads nothing, patches no data, and is out
     // entirely when the setting is off.
-    bootflow::init(module.base, config::current().skip_intro,
+    bootflow::init(module.base, config::current().skip_intro, config::current().skip_main_menu,
                    config::current().dump_boot_flow);
 
     datafiles::init(module.base);
