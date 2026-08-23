@@ -654,3 +654,46 @@ counting `^.` levels until something resolved.
 `rtp_patch_check`, `wait_for_rtp_check`, `exit`, `exit`, `scene_host.idle`,
 `set_time_warp` -- character for character what it parses when a player clicks
 Story. The menu is visible for a moment on the way through.
+
+## The file device layer, and where a redirect would hook
+
+Found on 2026-08-23 while asking whether the timer fix could ship a file instead
+of patching memory. It cannot -- RPF8 is RSA-signed and no tool can write one,
+which is why Lenny's Mod Loader exists at all. LML's core is `vfs.asi` and it
+hooks `fiDevice`; it is not open source, but the name was the useful part.
+
+The way in came from the `setup2.xml` code, where "does this file exist" reads:
+
+```c
+device = GetDevice(path, 1, ...);                    // +0x25ADDD4
+if (device != 0 && (*(*device + 0x158))(device, path) != -1)
+    return 1;
+```
+
+**`fiDevice::GetDevice` is at `+0x25ADDD4`** and dispatches on the path prefix:
+
+| prefix | device |
+|---|---|
+| `memory:` | instance at `+0x2C68408` |
+| `count:` | instance at `+0x2C68528` |
+| `growbuffer:` | instance at `+0x2C68648` |
+| `dlc` | resolved by `+0x25AC7EC` |
+| `tcpip:` | instance at `+0x2C68750` |
+| anything else | the mount table, `+0x25ADB54` |
+
+Each of those instances begins with its vtable pointer, so the layout can be read
+off a real device rather than guessed. One slot is already known from the call
+above: **`+0x158` answers a file-attributes or size question and returns -1 when
+the file is not there.**
+
+That is what a redirect needs. Hooking `GetDevice` means deciding, per path,
+where a file comes from -- which is the whole of what a mod loader does, and
+would let this project undo any asset regression without Lenny's Mod Loader,
+without ScriptHook, and with one line per fix.
+
+The folder it would read from should be called `update/`, mirroring both the
+game's own virtual path and what GTAIV.EFLC.FusionFix already ships:
+
+```
+update/x64/data/ui/widgets/core/countdown_timer.ymt
+```
