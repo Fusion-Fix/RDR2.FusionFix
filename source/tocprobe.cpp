@@ -157,8 +157,39 @@ std::string peek_for_text(std::uintptr_t object) {
 // Everything around one pointer, read as qwords -- strings and plain pointers
 // alike. The previous run printed only the neighbours that led to text, which
 // hid exactly the ones that lead to objects.
+// Hex and ASCII, sixteen bytes to the line.
+//
+// The qword dump missed the thing it was looking for: at +40 it printed
+// 0x0000000000656761, which is not an address at all -- it is the bytes "age",
+// the tail of "Message" lying inline. A string stored in the record rather than
+// behind a pointer is invisible to a scan that only follows pointers.
+void raw(std::uintptr_t at) {
+    constexpr std::ptrdiff_t kSpan = 128;
+    char block[2 * kSpan]{};
+    if (!copy_window(static_cast<std::uintptr_t>(static_cast<std::ptrdiff_t>(at) - kSpan), block,
+                     sizeof(block))) {
+        return;
+    }
+    logger::info("tocprobe:   --- bytes around it ---");
+    for (std::size_t line = 0; line < sizeof(block); line += 16) {
+        std::string hex;
+        std::string ascii;
+        for (std::size_t i = line; i < line + 16; ++i) {
+            const auto value = static_cast<unsigned char>(block[i]);
+            constexpr char kDigits[] = "0123456789ABCDEF";
+            hex.push_back(kDigits[value >> 4]);
+            hex.push_back(kDigits[value & 0xF]);
+            hex.push_back(' ');
+            ascii.push_back(value >= 0x20 && value < 0x7f ? static_cast<char>(value) : '.');
+        }
+        logger::info("tocprobe:     {:+5}  {} {}", static_cast<long long>(line) - kSpan, hex,
+                     ascii);
+    }
+}
+
 void owner(std::uintptr_t at, std::uintptr_t name) {
     logger::info("tocprobe:   owner candidate: pointer at 0x{:016X}", at);
+    raw(at);
     for (std::ptrdiff_t offset = -kAround; offset <= kAround; offset += 8) {
         std::uintptr_t value = 0;
         char raw[8]{};
