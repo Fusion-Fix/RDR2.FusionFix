@@ -32,8 +32,8 @@ namespace {
 // names, and this route ends the way the archive route did.
 const std::vector<std::string>& needles() {
     static const std::vector<std::string> value = {
-        std::string("TXT_") + "Message",   // index 0: the one whose owner we want
-        std::string("timerMessage") + "String",
+        std::string("timerMessage") + "String",  // index 0: the one whose owner we want
+        std::string("TXT_") + "Message",
         std::string("isTimerMessage") + "Low",
     };
     return value;
@@ -102,7 +102,17 @@ bool ours(std::uintptr_t hit) {
 // This finds those pointers and shows what sits beside them -- specifically any
 // neighbouring pointer that leads to a short readable string, because the text
 // member should be one of them.
-constexpr const char* kOwned = "TXT_Message";
+// The binding path, not the element name.
+//
+// Nothing in the process points at "TXT_Message" -- the run that looked found
+// only this plugin's own vector and its own stack. The binding paths are
+// different: they appear twice each in the widget's memory with pointers of
+// varying stride leading into them, so something holds them.
+//
+// And a binding is the better handle anyway. `RawText <- timerMessageString`
+// belongs to TXT_Message, so whatever owns that path leads to the text object
+// and therefore to the placeholder.
+constexpr const char* kOwned = "timerMessageString";
 constexpr std::size_t kMaxOwners = 8;
 constexpr std::size_t kMaxPointers = 12;
 constexpr std::ptrdiff_t kAround = 128;
@@ -140,7 +150,9 @@ void owner(std::uintptr_t at, std::uintptr_t name) {
         }
         const std::string text = text_at(value);
         if (!text.empty()) {
-            logger::info("tocprobe:     {:+5}  -> \"{}\"", offset, text);
+            const bool placeholder = text == "Message" || text == "12:34";
+            logger::info("tocprobe:     {:+5}  -> \"{}\"{}", offset, text,
+                         placeholder ? "   <-- the placeholder" : "");
         }
     }
 }
@@ -217,8 +229,37 @@ bool wait_for_key() {
     return false;
 }
 
+// This thread's stack, and the array the targets live in.
+//
+// The previous run reported five owners and every one of them was ours: two
+// stack slots and three consecutive words of the vector holding the addresses
+// being searched for. Third time in this session that a scan found its own
+// output, so this time the exclusions are explicit.
+struct Ours {
+    std::uintptr_t stack_low = 0;
+    std::uintptr_t stack_high = 0;
+    std::uintptr_t targets_low = 0;
+    std::uintptr_t targets_high = 0;
+
+    [[nodiscard]] bool contains(std::uintptr_t address) const {
+        return (address >= stack_low && address < stack_high) ||
+               (address >= targets_low && address < targets_high);
+    }
+};
+
 // Every qword in the searchable regions equal to one of `targets`.
 void find_pointers(const std::vector<std::uintptr_t>& targets) {
+    Ours ours;
+    ULONG_PTR low = 0;
+    ULONG_PTR high = 0;
+    GetCurrentThreadStackLimits(&low, &high);
+    ours.stack_low = low;
+    ours.stack_high = high;
+    ours.targets_low = reinterpret_cast<std::uintptr_t>(targets.data());
+    ours.targets_high = ours.targets_low + targets.size() * sizeof(std::uintptr_t);
+    logger::info("tocprobe:   ignoring our own stack 0x{:X}..0x{:X} and target list 0x{:X}..0x{:X}",
+                 ours.stack_low, ours.stack_high, ours.targets_low, ours.targets_high);
+
     SYSTEM_INFO si{};
     GetSystemInfo(&si);
     auto address = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
@@ -243,9 +284,13 @@ void find_pointers(const std::vector<std::uintptr_t>& targets) {
                 for (std::size_t i = 0; i + 8 <= buffer.size() && shown < kMaxPointers; i += 8) {
                     std::uintptr_t value = 0;
                     std::memcpy(&value, buffer.data() + i, sizeof(value));
+                    const std::uintptr_t at = region + i;
+                    if (ours.contains(at)) {
+                        continue;
+                    }
                     for (std::uintptr_t target : targets) {
                         if (value == target) {
-                            owner(region + i, target);
+                            owner(at, target);
                             ++shown;
                             break;
                         }
