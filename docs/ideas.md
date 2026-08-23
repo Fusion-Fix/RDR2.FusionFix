@@ -191,16 +191,34 @@ carry animation. Tomasak found it in OpenIV, present twice:
 Both hold `amb_wander@code_human_sack_wander@male_a@walk.ycd`, both 16 KB, both
 resource version 58. DLC packs mount later, so the second one wins.
 
-**The check that settles it.** Extract both and compare them byte for byte. Same
-size and same version prove nothing on their own. If they differ, the DLC pack
-demonstrably carries a different animation, and refusing that one entry is
-equivalent to what the existing mod achieves by replacing it -- without Lenny's
-Mod Loader, without ScriptHook, without touching a file.
+**Checked on 2026-08-23, and the premise holds.** The two files are not the same:
 
-**And one question before any hook is written:** whether the DLC's
-`clip_amb_wander.rpf` holds only this clip or others as well. Blocking the whole
-nested archive would take any intended changes with it; declining the single
-entry would not. That decides how fine-grained the hook has to be.
+| | size | sha256 |
+|---|---|---|
+| `anim_0.rpf` | 16704 | `ffb36cbffc9811a2…` |
+| `dlc_content_extra` | 16544 | `dc59853d8575d9d3…` |
+
+Both are `RSC8` resources of version `0x3A` (58, which is what OpenIV reports),
+and their page-layout flags differ as well -- `18 e0 b3 61` against
+`1b e0 f3 60`. So this is not one file compressed twice, it is different content
+with a different memory layout.
+
+The payloads were not unpacked. They are Oodle-compressed, and knowing *how* the
+two animations differ would not change any decision that follows.
+
+**The DLC's `clip_amb_wander.rpf` holds only this one clip.** That collapses the
+awkward case: declining the whole nested archive and declining the single entry
+have the same effect, so the intervention can sit at the coarser and much more
+findable level -- the mount of one nested archive -- instead of needing per-asset
+registration.
+
+Name hashes, for whatever ends up doing the declining:
+
+```
+amb_wander@code_human_sack_wander@male_a@walk  ->  0xE5C896F0
+clip_amb_wander                                ->  0xF0C3C096
+dlc_content_extra                              ->  0xF9D7DA87
+```
 
 **Why it would be worth more than one sack.** The feature is not "fix the corn
 sack", it is "decline an asset a title update introduced". Every regression of
