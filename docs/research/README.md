@@ -585,3 +585,43 @@ third `clip_amb_wander.rpf` in play, and `patchpack002` carries 26 further
 What this makes clear for anything built here later: the question is never "which
 pack contains the file" but "which pack is last", and the answer has to come from
 the running game rather than from a file search.
+
+## The boot flow past the legal screen
+
+Logged on 2026-08-23 with `DumpBootFlow = 1`, from a boot that went to the main
+menu and quit. Every line is a link the path parser resolved, in order:
+
+```
+input_context_switch.boot_flow_startup
+feedback_context_switch.boot_screen_host.sign_in_flow_activity_sentinel
+                       .account_picker_activity_sentinel.account_picker_wrapper
+    [SkipIntro's substitution fires here]
+^.exit_wait_for_hdr_apply
+^.language_screen_wrapper_with_profile
+^.force_loading_screen.check_input_mappings
+^.prepare_progress_feed
+exit
+^.can_access_sp_check
+landing_page_mp_or_sp
+^.^.landing_camera_fader.landing_main.landing_filter.priority_feed_decision_sp
+set_feedback_context.from_priority_feed_decision_sp_can_access_sp
+sp_menu
+^.^.^.^.quit_game
+```
+
+This is what the notes above were missing: the flow does not stop at
+`wait_for_profile`. It continues through the HDR and language steps into
+`landing_page_mp_or_sp` -- the main menu is the *landing page*, with
+`landing_camera_fader.landing_main.landing_filter` as its scenery and `sp_menu`
+as the singleplayer menu.
+
+For **SkipMainMenu** that means the mechanism is the same one SkipIntro already
+uses: one more entry in the substitution table, sending an earlier link straight
+at whatever node starts the story. What is still missing is the name of that
+node, because the run that produced this log quit from the menu instead of
+entering the game. A run that clicks through into a save will parse that link and
+name it.
+
+The known trap applies here too. SkipIntro landed on a black screen twice before
+the right target was found, because a node that exists in the file is not
+necessarily reachable at the moment the flow is redirected.
