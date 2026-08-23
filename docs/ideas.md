@@ -227,10 +227,44 @@ That is a small registry of loaded widgets, not the archive's file table: no
 paths, no extensions, a handful of entries where a TOC would carry 457. Hiding an
 entry there removes a finished widget, not the file that produced it.
 
-**So the remaining route really is a general file-level redirect**, sitting on
-the path every file open takes -- much bigger and hotter than the entry rewrite
-in `datafiles.cpp`, for one cosmetic bug that an existing LML mod already fixes.
-Closed, with the measurement rather than with a guess.
+**Then a different question reopened it: what is actually broken?** Four
+diagnostic runs had gone into swapping the file, and nobody had looked at what
+the update changed. Exported as XML through OpenIV, the two versions answer it in
+one glance.
+
+The update adds a second text element the base game does not have:
+
+```xml
+<Item type="UIText">
+  <Name>TXT_Message</Name>
+  <RawText>Message</RawText>            <!-- the editor's placeholder -->
+  <MemberBindings>
+    <Item>
+      <MemberName>RawText</MemberName>
+      <Setup><Path>timerMessageString</Path></Setup>
+    </Item>
+  </MemberBindings>
+</Item>
+```
+
+`Message` is a design-time placeholder, exactly like the `12:34` sitting in the
+timer beside it. At runtime the binding to `timerMessageString` is supposed to
+replace it, and outside the content it was written for it evidently never does.
+The word players see is the placeholder.
+
+So Rockstar did not break the timer. They added a label for Blood Money content
+and left it showing its own placeholder when there is nothing to label -- the
+timer itself is bound identically in both versions.
+
+**That makes a runtime fix small.** The file does not need swapping: emptying
+that one element's text after the widget is parsed is enough, and with
+`CONTENT_MODE_AUTO` an empty label takes no space. It is the same move as the
+sack redirect -- correct the parsed structure, leave the input alone -- and it
+keeps the label working for the content that does supply a message, which
+restoring the old file would throw away.
+
+**What is still unknown** is whether the parsed widget keeps `TXT_Message` and
+`timerMessageString` as text or only as hashes. The probe is pointed at them.
 
 The diagnostic itself is worth keeping in mind: the first version scanned every
 committed region for four long strings and never finished a round. Bounding it to

@@ -16,19 +16,26 @@ namespace {
 // The first run found exactly one hit: this plugin's own log buffer, holding the
 // line that announced what it was looking for. The same mistake is already a
 // commit in this project's history.
-// Four names from the same archive, three of which the game cannot avoid
-// loading: the reticle, the money and ammo readout, the horse stat meter.
+// Four names out of the widget the update added.
 //
-// This is the point of taking more than one. If none of them is found, the
-// answer is not "the timer was never shown" -- it is that no name table exists
-// as text, and the whole idea of hiding an entry in one is finished. Looking
-// only for the timer could never tell those apart.
+// Comparing the two `countdown_timer.ymt` as XML showed what Rockstar actually
+// broke: the update adds a second text element, `TXT_Message`, whose `RawText`
+// is the editor's placeholder -- the literal word "Message" -- and whose binding
+// to `timerMessageString` evidently never fires outside the content it was made
+// for. The placeholder is what players see.
+//
+// So the fix does not need the file swapped. It needs that one element's text
+// emptied after parsing, which means finding the parsed widget. These four names
+// come from it: the element, its two bound paths, and the panel wrapping it.
+//
+// If none of them exists as text, the parsed form keeps hashes rather than
+// names, and this route ends the way the archive route did.
 const std::vector<std::string>& needles() {
     static const std::vector<std::string> value = {
-        std::string("countdown") + "_" + "timer",
-        std::string("horse_stat") + "_" + "meter",
-        std::string("money") + "_" + "ammo",
-        std::string("reticle"),
+        std::string("TXT_") + "Message",
+        std::string("timerMessage") + "String",
+        std::string("isTimerMessage") + "Low",
+        std::string("PAN_Textfield") + "Wrapper",
     };
     return value;
 }
@@ -89,7 +96,7 @@ bool ours(std::uintptr_t hit) {
 
 // joaat("countdown_timer"), so a record that stores the hash next to the name
 // can be recognised.
-constexpr std::uint32_t kCountdownTimerHash = 0x75A48961u;
+constexpr std::uint32_t kCountdownTimerHash = 0x75A48961u;  // joaat("countdown_timer")
 
 // Everything worth knowing about the table, in one pass.
 //
