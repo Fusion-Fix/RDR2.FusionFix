@@ -47,8 +47,6 @@ constexpr std::size_t kListsInChangeSet[] = {0x10, 0x20, 0x30};
 constexpr std::size_t kTopLevelLists[] = {0x20, 0x30, 0x40};
 constexpr std::size_t kEntryStride = 0x10;     // char* at +0, u16 at +8
 
-std::atomic<unsigned long long> g_removed{0};
-
 template <typename T>
 bool read(std::uintptr_t address, T& out) {
     __try {
@@ -100,59 +98,33 @@ const Decline* declined(const std::string& name) {
     return nullptr;
 }
 
-// Takes one entry out of a list: shift the tail down, then shorten the count.
+// Reports one list, entry by entry.
 //
-// The string itself is left alone. Freeing memory this plugin did not allocate
-// would be the one way to turn a tidy omission into a crash.
-bool remove_at(std::uintptr_t array_field, std::uint16_t count, std::uint16_t index) {
-    std::uintptr_t first = 0;
-    if (!read(array_field, first) || first == 0 || index >= count) {
-        return false;
-    }
-    __try {
-        const std::size_t tail = static_cast<std::size_t>(count - index - 1) * kEntryStride;
-        if (tail > 0) {
-            std::memmove(reinterpret_cast<void*>(first + static_cast<std::size_t>(index) * kEntryStride),
-                         reinterpret_cast<const void*>(first + static_cast<std::size_t>(index + 1) * kEntryStride),
-                         tail);
-        }
-        const std::uint16_t shorter = static_cast<std::uint16_t>(count - 1);
-        std::memcpy(reinterpret_cast<void*>(array_field + 8), &shorter, sizeof(shorter));
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-// Walks one list and removes whatever this plugin was told to decline.
-void sweep(std::uintptr_t array_field, const char* where) {
+// Removing an entry was tried on 2026-08-23 and broke the game: taking the
+// clip_amb_wander name out made the load fail with the engine's own
+// "Unknown error FFFFFFFF". It was found at index 4 of a list this code called
+// top level, and index 4 is exactly where clip_amb_wander.rpf sits in
+// DLC_CONTENT_EXTRA_ANIM's filesToEnable -- so the layout assumed here is wrong,
+// and something evidently holds positions into these lists.
+//
+// So: read everything, change nothing, until the structure is actually known.
+void report(std::uintptr_t array_field, const char* where, std::size_t which) {
     std::uintptr_t first = 0;
     std::uint16_t count = 0;
-    if (!read(array_field, first) || !read(array_field + 8, count) || first == 0 || count == 0) {
+    if (!read(array_field, first) || !read(array_field + 8, count)) {
         return;
     }
-    if (count > 4096) {
-        return;  // not a list we understand; leave it alone
+    if (first == 0 || count == 0 || count > 4096) {
+        return;
     }
-
-    for (std::uint16_t i = 0; i < count;) {
+    logger::info("datafiles: {} +0x{:X}: {} entr(ies)", where, which, count);
+    for (std::uint16_t i = 0; i < count; ++i) {
         const std::string name = entry_name(first + static_cast<std::size_t>(i) * kEntryStride);
-        const Decline* hit = declined(name);
-        if (hit == nullptr) {
-            ++i;
+        if (name.empty()) {
             continue;
         }
-        logger::info("datafiles: {} [{}] \"{}\"", where, i, name);
-        if (!remove_at(array_field, count, i)) {
-            logger::info("datafiles:   could not remove it -- leaving the list untouched");
-            return;
-        }
-        logger::info("datafiles:   removed -- {}", hit->why);
-        g_removed.fetch_add(1, std::memory_order_relaxed);
-        --count;
-        if (!read(array_field, first)) {
-            return;
-        }
+        const bool interesting = declined(name) != nullptr;
+        logger::info("datafiles:   [{:3}] {}{}", i, name, interesting ? "   <-- the one in question" : "");
     }
 }
 
@@ -164,25 +136,32 @@ void resolve_detour(void* content, void* setup) {
     }
 
     const auto base = reinterpret_cast<std::uintptr_t>(content);
+    logger::info("=== datafiles: content at 0x{:016X} ===", base);
     __try {
         for (std::size_t offset : kTopLevelLists) {
-            sweep(base + offset, "data file");
+            report(base + offset, "list", offset);
         }
 
         std::uintptr_t sets = 0;
         std::uint16_t set_count = 0;
         if (read(base + kChangeSets, sets) && read(base + kChangeSets + 8, set_count) &&
             sets != 0 && set_count <= 4096) {
+            logger::info("datafiles: +0x{:X}: {} record(s) of 0x{:X}", kChangeSets, set_count,
+                         kChangeSetStride);
             for (std::uint16_t i = 0; i < set_count; ++i) {
                 const std::uintptr_t record = sets + static_cast<std::size_t>(i) * kChangeSetStride;
+                logger::info("datafiles: record {} at 0x{:016X}", i, record);
                 for (std::size_t offset : kListsInChangeSet) {
-                    sweep(record + offset, "change set entry");
+                    report(record + offset, "  record list", offset);
                 }
             }
+        } else {
+            logger::info("datafiles: +0x{:X} is not a list of records", kChangeSets);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logger::info("datafiles: fault while sweeping -- the layout is not what was expected");
+        logger::info("datafiles: fault while reading -- the layout is not what was expected");
     }
+    logger::info("=== datafiles: end of content ===");
 }
 
 }  // namespace
