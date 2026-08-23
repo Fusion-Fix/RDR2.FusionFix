@@ -2,168 +2,156 @@
 
 #include <windows.h>
 
-#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "log.h"
 #include "mem.h"
-#include "watchpoint.h"
 
 namespace datafiles {
 namespace {
 
-// What to look for, most specific first.
+// The literals the content pack code has to compare against.
 //
-// The runtime substitutes %PLATFORM% with x64, so the resolved form is the one
-// most likely to exist as a string. The unresolved form is searched too, because
-// the entry may be kept as authored and expanded only on use, and the change set
-// name because it is what setup2.xml names.
-constexpr const char* kNeedles[] = {
-    "dlc_content_extra:/x64/anim/ingame/clip_amb_wander.rpf",
-    "dlc_content_extra:/%PLATFORM%/anim/ingame/clip_amb_wander.rpf",
-    "anim/ingame/clip_amb_wander.rpf",
-    "DLC_CONTENT_EXTRA_ANIM",
+// Only "setup2.xml" is readable in RDR2.exe on disk -- it sits in .rdata at RVA
+// 0x3441028, outside anything Arxan encrypts. The rest are looked for at runtime
+// because that is when the image is whole. Whichever exist get their references
+// resolved; whichever do not are worth knowing about too, since it means the
+// game works from hashes there and a name will never be findable as text.
+constexpr const char* kLiterals[] = {
+    "setup2.xml",
+    "content.xml",
+    "filesToEnable",
+    "changeSetName",
+    "contentChangeSets",
+    "contentChangeSetGroups",
+    "dataFiles",
+    "disabledFiles",
+    "RPF_FILE",
+    "CONTENTS_ANIMATION",
+    "CDataFileMgr",
 };
 
-// Four hardware breakpoints exist, and one is enough to answer the question.
-// Arming more than a couple only splits the evidence.
-constexpr std::size_t kMaxWatched = 2;
-
-std::uintptr_t g_module_base = 0;
-
-struct Hit {
-    std::uintptr_t address = 0;
-    const char* needle = nullptr;
-};
-
-bool readable(const MEMORY_BASIC_INFORMATION& info) {
-    if (info.State != MEM_COMMIT) {
-        return false;
-    }
-    if ((info.Protect & PAGE_GUARD) != 0 || (info.Protect & PAGE_NOACCESS) != 0) {
-        return false;
-    }
-    constexpr DWORD kReadable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
-                                PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
-                                PAGE_EXECUTE_WRITECOPY;
-    return (info.Protect & kReadable) != 0;
-}
-
-// Every occurrence of `needle` in one committed region.
-//
-// Reads through a __try because a region can be freed under us between the query
-// and the scan; the game is loading while this runs.
-void scan_region(std::uintptr_t base, std::size_t size, const char* needle,
-                 std::vector<Hit>& out) {
-    const std::size_t len = std::strlen(needle);
-    if (size < len) {
-        return;
-    }
-    __try {
-        const char* first = reinterpret_cast<const char*>(base);
-        const char* last = first + (size - len);
+// Every offset in `region` where `text` appears, including the terminator so a
+// substring of a longer string does not count.
+std::vector<std::uintptr_t> find_text(const mem::Region& region, const char* text) {
+    std::vector<std::uintptr_t> hits;
+    const std::size_t len = std::strlen(text) + 1;  // with the NUL
+    for (const mem::Region& part : mem::readable_subranges(region)) {
+        if (part.size < len) {
+            continue;
+        }
+        const char* first = reinterpret_cast<const char*>(part.base);
+        const char* last = first + (part.size - len);
         for (const char* p = first; p <= last; ++p) {
-            if (*p == needle[0] && std::memcmp(p, needle, len) == 0) {
-                out.push_back({reinterpret_cast<std::uintptr_t>(p), needle});
-                p += len - 1;
+            if (*p == text[0] && std::memcmp(p, text, len) == 0) {
+                hits.push_back(reinterpret_cast<std::uintptr_t>(p));
             }
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
-}
-
-std::vector<Hit> scan_process() {
-    std::vector<Hit> hits;
-    SYSTEM_INFO si{};
-    GetSystemInfo(&si);
-
-    auto address = reinterpret_cast<std::uintptr_t>(si.lpMinimumApplicationAddress);
-    const auto limit = reinterpret_cast<std::uintptr_t>(si.lpMaximumApplicationAddress);
-    std::size_t regions = 0;
-    std::size_t bytes = 0;
-
-    while (address < limit) {
-        MEMORY_BASIC_INFORMATION info{};
-        if (VirtualQuery(reinterpret_cast<LPCVOID>(address), &info, sizeof(info)) == 0) {
-            break;
-        }
-        const auto region_base = reinterpret_cast<std::uintptr_t>(info.BaseAddress);
-        const std::size_t region_size = info.RegionSize;
-
-        if (readable(info)) {
-            ++regions;
-            bytes += region_size;
-            for (const char* needle : kNeedles) {
-                scan_region(region_base, region_size, needle, hits);
-            }
-        }
-        if (region_size == 0) {
-            break;
-        }
-        address = region_base + region_size;
-    }
-
-    logger::info("datafiles: scanned {} regions, {:.1f} MB", regions,
-                 static_cast<double>(bytes) / (1024.0 * 1024.0));
     return hits;
 }
 
-DWORD WINAPI thread(LPVOID parameter) {
-    const auto duration_ms = static_cast<unsigned int>(reinterpret_cast<std::uintptr_t>(parameter));
-
-    logger::info("=== datafiles hunt ===");
-    logger::info("datafiles: looking for the DLC's clip_amb_wander entry");
-
-    // Rounds, because the pack is read while the game boots and the string may
-    // not exist yet. The boot flow work learned this the expensive way: a single
-    // early scan finds nothing and says nothing about why.
-    constexpr int kRounds = 30;
-    constexpr DWORD kRoundDelayMs = 4000;
-
-    std::vector<Hit> hits;
-    for (int round = 1; round <= kRounds && hits.empty(); ++round) {
-        hits = scan_process();
-        if (hits.empty()) {
-            logger::info("datafiles: round {} -- nothing yet", round);
-            Sleep(kRoundDelayMs);
+// `lea reg, [rip+disp32]` pointing at `target`.
+//
+// This is how a string address is handed to a function, and it is the one form
+// worth decoding by hand: REX.W, opcode 8D, and a modrm whose mod/rm select
+// RIP-relative addressing. Seven bytes, no disassembler needed.
+std::vector<std::uintptr_t> find_lea_references(const mem::Region& code, std::uintptr_t target) {
+    std::vector<std::uintptr_t> refs;
+    for (const mem::Region& part : mem::readable_subranges(code)) {
+        if (part.size < 7) {
+            continue;
+        }
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(part.base);
+        for (std::size_t i = 0; i + 7 <= part.size; ++i) {
+            if ((bytes[i] & 0xF8) != 0x48 || bytes[i + 1] != 0x8D) {
+                continue;
+            }
+            if ((bytes[i + 2] & 0xC7) != 0x05) {
+                continue;
+            }
+            std::int32_t disp = 0;
+            std::memcpy(&disp, bytes + i + 3, sizeof(disp));
+            const std::uintptr_t insn = part.base + i;
+            if (insn + 7 + static_cast<std::intptr_t>(disp) == target) {
+                refs.push_back(insn);
+            }
         }
     }
+    return refs;
+}
 
-    if (hits.empty()) {
-        logger::info("datafiles: no hit in {} rounds. Either the name never exists as text,"
-                     " or it is stored hashed. 0xE782EC27 is the joaat of the resolved path.",
-                     kRounds);
+DWORD WINAPI thread(LPVOID) {
+    logger::info("=== datafiles hunt ===");
+
+    const mem::Region module = mem::main_module();
+    if (!module) {
+        logger::info("datafiles: no main module");
         return 0;
     }
+    const auto sections = mem::executable_sections(module);
+    logger::info("datafiles: module at 0x{:016X}, {:.1f} MB, {} executable section(s)",
+                 module.base, static_cast<double>(module.size) / (1024.0 * 1024.0),
+                 sections.size());
 
-    logger::info("datafiles: {} hit(s)", hits.size());
-    for (const Hit& hit : hits) {
-        logger::info("datafiles:   0x{:016X}  \"{}\"", hit.address, hit.needle);
+    // Rounds, because Arxan decrypts as the game runs and a literal that is
+    // absent now may be present in a minute.
+    constexpr int kRounds = 12;
+    constexpr DWORD kRoundDelayMs = 10000;
+
+    bool reported[std::size(kLiterals)] = {};
+
+    for (int round = 1; round <= kRounds; ++round) {
+        int found_this_round = 0;
+        for (std::size_t i = 0; i < std::size(kLiterals); ++i) {
+            if (reported[i]) {
+                continue;
+            }
+            const auto hits = find_text(module, kLiterals[i]);
+            if (hits.empty()) {
+                continue;
+            }
+            reported[i] = true;
+            ++found_this_round;
+            logger::info("datafiles: \"{}\" at {} address(es)", kLiterals[i], hits.size());
+            for (std::uintptr_t hit : hits) {
+                logger::info("datafiles:   string  +0x{:X}", hit - module.base);
+                std::size_t total = 0;
+                for (const mem::NamedRegion& section : sections) {
+                    for (std::uintptr_t ref : find_lea_references(section.region, hit)) {
+                        logger::info("datafiles:     lea   +0x{:X}   ({})", ref - module.base,
+                                     section.name);
+                        ++total;
+                    }
+                }
+                if (total == 0) {
+                    logger::info("datafiles:     no lea reaches it yet -- still encrypted, or"
+                                 " it is reached some other way");
+                }
+            }
+        }
+        if (found_this_round == 0) {
+            logger::info("datafiles: round {} added nothing", round);
+        }
+        Sleep(kRoundDelayMs);
     }
 
-    // Watch the most specific hits. A read is what we are after: whoever reads
-    // the filename in order to enable the file is the function to intercept.
-    const std::size_t watched = std::min(hits.size(), kMaxWatched);
-    for (std::size_t i = 0; i < watched; ++i) {
-        logger::info("datafiles: watching 0x{:016X} for {} s", hits[i].address, duration_ms / 1000);
-        watchpoint::find_writers(hits[i].address, g_module_base, duration_ms,
-                                 watchpoint::Trap::ReadsAndWrites);
+    logger::info("datafiles: missing after {} rounds:", kRounds);
+    for (std::size_t i = 0; i < std::size(kLiterals); ++i) {
+        if (!reported[i]) {
+            logger::info("datafiles:   \"{}\"", kLiterals[i]);
+        }
     }
-
     logger::info("=== datafiles hunt done ===");
     return 0;
 }
 
 }  // namespace
 
-void hunt(std::uintptr_t module_base, unsigned int duration_ms) {
-    g_module_base = module_base;
-    if (HANDLE handle = CreateThread(nullptr, 0, thread,
-                                     reinterpret_cast<LPVOID>(
-                                         static_cast<std::uintptr_t>(duration_ms)),
-                                     0, nullptr)) {
+void hunt(std::uintptr_t, unsigned int) {
+    if (HANDLE handle = CreateThread(nullptr, 0, thread, nullptr, 0, nullptr)) {
         CloseHandle(handle);
     }
 }

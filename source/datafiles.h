@@ -21,11 +21,17 @@
 // and let the CPU name the reader. No static references to follow, no guessing.
 namespace datafiles {
 
-// Scans committed private memory for the filename strings, logs every hit, then
-// arms read watchpoints on the first few and reports who touches them.
+// Looks in the module -- not the heap -- for the literals the content pack code
+// compares against, and resolves the `lea` instructions that reach them.
 //
-// Runs on its own thread: the change set executes when a level loads, which is
-// minutes after startup and only once the player gets that far.
+// The first version of this scanned every committed region of the process for
+// the filename. That was hours of work for the CPU: the game commits gigabytes,
+// and two minutes in it had not finished a single round. The module is 85 MB and
+// contains the one thing that cannot be hashed away -- the literals the parser
+// itself needs.
+//
+// Runs in rounds on its own thread, because Arxan decrypts as the game goes and
+// a literal absent now can be there a minute later.
 void hunt(std::uintptr_t module_base, unsigned int duration_ms);
 
 }  // namespace datafiles
