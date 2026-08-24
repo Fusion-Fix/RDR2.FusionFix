@@ -675,9 +675,14 @@ DWORD WINAPI worker(LPVOID) {
             // that is noise, and a key that changes the picture without
             // explanation is worse than no key at all.
             //
-            // The code stays. Flip this to get the whole set back for a
-            // debugging session.
+            // The code stays, and since 2026-08-23 the build decides rather
+            // than a constant somebody has to remember to flip back. A research
+            // build gets the whole set; a shipped one gets none.
+#ifdef RDR2FF_RESEARCH_TOOLS
+            constexpr bool kEnableHotkeys = true;
+#else
             constexpr bool kEnableHotkeys = false;
+#endif
             if (kEnableHotkeys) {
                 if (HANDLE keys = CreateThread(nullptr, 0, hotkey_thread, nullptr, 0, nullptr)) {
                     CloseHandle(keys);
