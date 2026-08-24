@@ -272,6 +272,30 @@ bool monitor_letterbox_state(std::uintptr_t anchor, DWORD duration_ms) {
 // Writes the decrypted image next to the log, once. Skipped if it is already
 // there -- it is 115 MB and there is no reason to rewrite it every launch.
 // Delete the file to force a fresh dump.
+// A dump taken whenever the player asks, not once and early.
+//
+// The automatic dump runs as soon as the signatures resolve, which is long
+// before the archives are mounted -- so the packfile code that a redirect needs
+// is still encrypted in it and Ghidra shows nothing at those addresses. This
+// writes a numbered file so several moments can be compared.
+void dump_image_now(const mem::Region& module) {
+#ifndef RDR2FF_RESEARCH_TOOLS
+    (void)module;
+#else
+    static std::atomic<int> counter{0};
+    std::filesystem::path out = logger::path();
+    if (out.empty()) {
+        return;
+    }
+    const int index = counter.fetch_add(1) + 1;
+    out.replace_filename(L"RDR2.late." + std::to_wstring(index) + L".exe");
+
+    logger::info("dumping the decrypted image to {} ...", out.string());
+    const dump::Result result = dump::write_image(module, out);
+    logger::info("late dump {}: {} bytes", result.ok ? "written" : "FAILED", result.bytes_written);
+#endif
+}
+
 void dump_image_once(const mem::Region& module, bool after_cutscene) {
     std::filesystem::path out = logger::path();
     if (out.empty()) {
@@ -352,6 +376,7 @@ void run_hotkeys(unsigned int duration_ms) {
     logger::info("  Ctrl+Alt+S   report the bar height as zero to the script layer  [2D test]");
     logger::info("  Ctrl+Alt+B   zero the bar heights (test: do the artefacts go away?)");
     logger::info("  Ctrl+Alt+F   search memory for the 2D geometry (do this in a cutscene)");
+    logger::info("  Ctrl+Alt+D   dump the image as it is now  [research build only]");
     logger::info("  F11  force the correction in gameplay (for still comparisons)");
     logger::info("  F12  set strength to exactly 1.00");
     logger::info("current: strength {:.2f}, bars {}, safe area {} ({} getter(s))", fov::strength(),
@@ -371,6 +396,7 @@ void run_hotkeys(unsigned int duration_ms) {
     bool uibox_key = false;   // Ctrl+Alt+U
     bool overlay_key = false; // Ctrl+Alt+O
     bool once_key = false;    // Ctrl+Alt+1
+    bool dump_key = false;    // Ctrl+Alt+D
     bool f7 = false, f8 = false, f9 = false, f10 = false, f11 = false, f12 = false;
 
     const auto combo_pressed = [](int vk, bool& was_down) {
@@ -439,6 +465,11 @@ void run_hotkeys(unsigned int duration_ms) {
             fov::set_flatten_bars(!fov::flattening_bars());
             logger::info("Ctrl+Alt+B: bar heights zeroed {}",
                          fov::flattening_bars() ? "ON" : "OFF");
+        }
+        // Ctrl+Alt+D: dump the image as it is right now.
+        if (combo_pressed('D', dump_key)) {
+            logger::info("Ctrl+Alt+D: taking a late image dump");
+            dump_image_now(mem::main_module());
         }
         if (pressed(VK_F7, f7)) {
             if (fov::strength() > 0.0f) {
