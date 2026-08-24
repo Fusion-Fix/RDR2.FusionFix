@@ -1,6 +1,11 @@
 newoption {
     trigger     = "with-research-tools",
-    description = "Build the diagnostic probes into the plugin. Off for anything shipped.",
+    description = "Hotkeys and the on-demand image dump. Off for anything shipped.",
+}
+
+newoption {
+    trigger     = "with-probes",
+    description = "The diagnostic hooks. Separate from the tools because a hook rewrites the bytes of the function it watches, and an image dumped with one installed is unreadable exactly where it matters.",
 }
 
 newoption {
@@ -104,6 +109,9 @@ project "RDR2.FusionFix"
    defines { "rsc_ProductVersion=\"" .. productVersion .. "\"" }
    if _OPTIONS["with-research-tools"] then
       defines { "RDR2FF_RESEARCH_TOOLS" }
+   end
+   if _OPTIONS["with-probes"] then
+      defines { "RDR2FF_PROBES" }
    end
    defines { "rsc_GitSHA1=\"" .. githash .. "\"" }
    defines { "rsc_GitSHA1W=L\"" .. githash .. "\"" }

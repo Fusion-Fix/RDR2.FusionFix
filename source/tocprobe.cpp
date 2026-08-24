@@ -652,7 +652,7 @@ DWORD WINAPI thread(LPVOID parameter) {
 }  // namespace
 
 void run(unsigned int delay_ms) {
-#ifndef RDR2FF_RESEARCH_TOOLS
+#ifndef RDR2FF_PROBES
     (void)delay_ms;
 #else
     if (HANDLE handle = CreateThread(nullptr, 0, thread,

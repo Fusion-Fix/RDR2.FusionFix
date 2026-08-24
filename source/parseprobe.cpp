@@ -118,7 +118,7 @@ DWORD WINAPI drain(LPVOID) {
 }  // namespace
 
 void init(std::uintptr_t module_base) {
-#ifndef RDR2FF_RESEARCH_TOOLS
+#ifndef RDR2FF_PROBES
     (void)module_base;
 #else
     const std::string version = mem::main_module_version();
