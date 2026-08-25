@@ -64,7 +64,8 @@ std::atomic<bool> g_open_hooked{false};
 std::atomic<unsigned long long> g_opens{0};
 
 bool worth_keeping(const char* path) {
-    static const char* kWords[] = {"widget", "countdown", "ui/", "ui\\"};
+    static const char* kWords[] = {"widget", "countdown", "ui/", "ui\\",
+                                   "cloth", "cutscene", "micah", ".yld"};
     for (const char* word : kWords) {
         if (std::strstr(path, word) != nullptr) {
             return true;
@@ -106,6 +107,58 @@ void* get_device_detour(char* path, std::uintptr_t a, std::uintptr_t b, std::uin
         }
     }
     return device;
+}
+
+// The first bytes of a packfile object, read from the drain thread.
+//
+// Every asset binding the stores hand out carries an image id -- 0x0C57, 0x0E47,
+// 0x0047 -- and nothing so far can turn one into an archive name. If a packfile
+// carries its own id as a field, this is where it is, and one known pair pins
+// the offset: widgets.rpf is 0x0047, because archive 0x0047 holds 457 entries
+// and that is update_4.rpf's widget count against the base game's 401.
+//
+// Read here rather than in the detour: the detour copies a string and counts,
+// and dereferencing a freshly returned pointer is not that.
+constexpr std::size_t kDeviceBytes = 0x80;
+constexpr unsigned long long kMaxDevicesDumped = 48;
+std::atomic<unsigned long long> g_dumped{0};
+
+bool copy_guarded(std::uintptr_t from, std::uint8_t* to, std::size_t count) {
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), count);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+std::string hex(const std::uint8_t* bytes, std::size_t count) {
+    static const char* kDigits = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(count * 3);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (i != 0 && i % 16 == 0) {
+            out.push_back(' ');
+        }
+        out.push_back(kDigits[bytes[i] >> 4]);
+        out.push_back(kDigits[bytes[i] & 0xF]);
+    }
+    return out;
+}
+
+void dump_device(const char* path, std::uintptr_t device) {
+    if (device == 0 || std::strstr(path, ".rpf") == nullptr) {
+        return;
+    }
+    if (g_dumped.fetch_add(1, std::memory_order_relaxed) >= kMaxDevicesDumped) {
+        return;
+    }
+    std::uint8_t bytes[kDeviceBytes]{};
+    if (!copy_guarded(device, bytes, sizeof(bytes))) {
+        return;
+    }
+    logger::info("packfile: \"{}\"", path);
+    logger::info("packfile:   0x{:016X}  {}", device, hex(bytes, sizeof(bytes)));
 }
 
 // Is the buffer the path lived in writable?
@@ -189,6 +242,7 @@ DWORD WINAPI drain(LPVOID) {
             } else {
                 logger::info("device: \"{}\"  len {}  {}  -> 0x{:016X}", slot.path,
                              std::strlen(slot.path), storage(slot.buffer), slot.device);
+                dump_device(slot.path, slot.device);
             }
         }
         g_read.store(read, std::memory_order_relaxed);
