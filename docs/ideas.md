@@ -379,6 +379,48 @@ here that hooks a Windows API rather than a game address, so it needs no
 signature, no offset and no version gate. Where a bug can be reached that way, it
 should be.
 
+## 10. Town stutter -- the usual explanation does not survive measurement
+
+Two mods address it. Nexus 1502 raises texture streaming pools; Nexus 5280
+raises one gameconfig value, `aiTextureMaxMem_3_Base`, from 2500 to 90000. Its
+author tested the tweaks one at a time and kept only what changed anything --
+better work than most of what circulates about this game. The symptom, as
+described, is the game dumping 3 to 5 GB and reloading it.
+
+**Measured on 2026-08-23, riding in and out of Valentine, with the stutters
+timed to the minute by the player:**
+
+```
+                          RAM working    VRAM used / budget
+17:09:58  before town     2739 MB        1927 / 7378
+17:10:29  in, stutter     3809           3566 / 7378
+17:10:59  in, stutter     4313           5014 / 7378
+17:11:59  out, quiet      4524           5607 / 6870
+17:12:59  out, quiet      4629           5915 / 6874
+17:13:59  in, stutter     4769           6075 / 6874
+```
+
+Nothing ever falls. The only drop in the whole session was 279 MB during
+loading, and VRAM never dropped at all. **Neither the RAM dump nor a VRAM
+eviction happens here**, so the explanation behind both mods is wrong on this
+machine.
+
+What does line up is the *climb*: VRAM rises by a gigabyte and a half a minute
+while riding in, flattens while riding away, and rises again on the way back --
+streaming under pressure, ending at 88% of a budget Windows had meanwhile cut by
+500 MB.
+
+**That correlation came from summaries thirty seconds apart, which is too coarse
+to claim.** So the frames themselves are being timed now, from the letterbox
+update the game already calls once a frame: every frame over 50 ms is logged,
+and every ten seconds a count of frames, average, and how many fell below 30 fps.
+
+**The fix could still work for a different reason than its author gives.** If
+`aiTextureMaxMem` sizes a staging pool on the CPU side, one too small would mean
+the same textures being uploaded again and again -- which is exactly this
+hitching, and would show up in neither counter. That is a hypothesis, not a
+measurement, and the frame timing is the first step toward testing it.
+
 ## Deliberately not on this list
 
 **The Vulkan + Resizable BAR video memory leak** and **pipeline cache stutter**

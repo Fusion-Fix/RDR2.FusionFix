@@ -10,6 +10,7 @@
 
 #include "fov.h"
 #include "framing.h"
+#include "hitch.h"
 #include "log.h"
 #include "patterns.h"
 
@@ -151,6 +152,7 @@ std::atomic<unsigned> g_update_calls{0};
 std::atomic<unsigned> g_draw_calls{0};
 
 void update_detour() {
+    hitch::tick();
     g_update_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_side_bars.load(std::memory_order_relaxed)) {
         set_target_aspect_impl(true);

@@ -17,6 +17,7 @@
 #include "deviceprobe.h"
 #include "comprobe.h"
 #include "inputlag.h"
+#include "hitch.h"
 #include "memwatch.h"
 #include "parseprobe.h"
 #include "tocprobe.h"
@@ -567,6 +568,7 @@ DWORD WINAPI worker(LPVOID) {
     // function are mutually exclusive.
     inputlag::init();
     memwatch::init();
+    hitch::init();
 
     constexpr bool kProbesWhileDumping = true;
     if (kProbesWhileDumping) {
