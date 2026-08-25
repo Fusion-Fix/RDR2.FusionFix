@@ -1210,3 +1210,63 @@ overrides are the game working as intended; reverting them wholesale would undo
 years of fixes along with the regressions. The value here is that reverting *one*
 is now a targeted, checkable operation, which is exactly what "just unmount the
 DLC archives" was reaching for and could not do.
+
+## The store-side rebind works
+
+Run of 2026-08-25, `DataFileRedirects = 0`, so the mount-time path rewrite was
+off and the store write was the only thing acting:
+
+```
+config:   DataFileRedirects = false   <-- a fix is switched OFF
+datafiles: redirects disabled -- the sack animation will be the patched one
+rebind: "amb_wander@code_human_sack_wander@male_a@walk"
+rebind:   slot 9584, 0E47:000 -> 083D:0DC
+store:   -> slot  9584  083D:0DC        (19:15:39)
+store:   -> slot  9584  083D:0DC        (19:16:39)
+store:   -> slot  9584  083D:0DC        (19:18:40)
+```
+
+The probe re-reads the table three times over three minutes and knows nothing
+about the write; the binding holds, and 9584 no longer carries the *out of run*
+marker. **And the sack animation was correct in game.** So one `u32`, written
+into the streaming table after the map fills, does what the path rewrite does.
+
+### It is not a better fix, and it should not replace the shipped one
+
+The advantage is real: `rebind` keys on the dictionary name and on the block
+structure, where `datafiles.cpp` keys on the exact string
+`dlc_content_extra_platform:/anim/ingame/clip_amb_wander.rpf`. If a future patch
+moves the override to a different pack, that string quietly stops matching and
+the fix dies silently. The rebind would not notice the difference.
+
+Against that:
+
+- **It writes into live engine state.** The path rewrite changes an input before
+  anything has acted on it. Everywhere else this plugin sets inputs, and the one
+  place it overrides a result -- the 2.35 bar height -- is the acknowledged weak
+  spot. Adding a second is not an improvement.
+- **It has a race the rewrite does not.** The write has to land after the map
+  fills and before the streamer loads the asset. The guard for that -- refusing
+  when the state word is non-zero -- is correct, but a refusal means no fix that
+  session, and loading a save near a sack sequence is exactly when it would
+  refuse.
+- **It depends on more addresses**: the store instance, the streaming table, and
+  seven field offsets, against the rewrite's single hooked function.
+
+So `datafiles.cpp` stays the fix. `rebind` earns its place as an instrument.
+
+### Where it could reach that the rewrite cannot
+
+The timer "Message" bug was closed as out of reach because `widgets.rpf` lives in
+`update_4.rpf`, a patch archive laid over the file system with no `content.xml`
+entry naming individual files -- nothing for the data-file resolver to rewrite.
+
+An asset store is a different layer, and it does not care how a file got there.
+If the countdown widget is registered in a store the way clip dictionaries are in
+ClipStore, then the same three lines apply to it, and the block structure states
+the original binding the same way.
+
+What that needs first is the store's global instance, found the way ClipStore's
+was: xref its constructor, read the pointer the constructor is called on. The
+names table at `+0x3670108` onwards lists the candidates, `MetaDataStore` at
+`+0x36682E8` among them.
