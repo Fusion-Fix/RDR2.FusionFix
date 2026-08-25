@@ -1864,3 +1864,40 @@ not fire -- 457 appears nowhere in `0x0047`'s first `0x200` bytes -- so the entr
 count is either further in or not stored as a plain `u32`. What is visible: the
 short name inline at `+0x48`, the full path one pointer away at `+0x68`, and the
 image id at `+0x08`.
+
+## The first engine call: the gate held, the guess did not
+
+```
+toc: 0C57 confirms its id and reports 1257 entries
+toc: 0C57 done -- 0 of 1257 entries named, 0 fault(s)
+toc: 0AC5 -- reports 0 entries, which is not believable
+```
+
+**Nothing crashed**, and the safeguard that mattered did its job: `+0x1D8` was
+called first and answered `0x0C57`, the id the object had been looked up under,
+so the object and the calling convention are right. The count is credible too --
+the highest index ClothStore knows for this archive is `0x417`, comfortably
+inside 1257.
+
+What is wrong is the assumption about `+0x2A0`. Twelve hundred calls, no faults,
+not one byte written. Re-reading the call site it came from shows why:
+
+```c
+(**(code **)(*plVar2 + 0x2a0))(plVar2, handle, local_108, 0x100, 0);
+(**(code **)(*plVar2 + 0x368))(plVar2, param_2, handle);
+return param_2;
+```
+
+The caller returns `param_2`, built by `+0x368`, and `param_2` is not a character
+array -- both `+0x318` and `+0x368` take an out-parameter of some other shape,
+most likely a `rage::atString`. `+0x2A0` only fills a scratch buffer on the way.
+Reading a function's arguments off one call site is not the same as reading its
+body, and this is what that shortcut costs.
+
+`0AC5` reporting zero entries points the same way: it is probably not the same
+class at all, and `+0x280` means something else there.
+
+Both are answered by one cheap thing, which the probe now does: log the vtable's
+address and the three slots' addresses, so the functions can be decompiled from
+their bodies instead of inferred from their callers. The name loop drops from
+`count` calls to eight while that is unknown.

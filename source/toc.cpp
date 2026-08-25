@@ -141,6 +141,9 @@ void enumerate(std::uintptr_t module_base, std::uintptr_t array, const Subject& 
         return;
     }
 
+    logger::info("toc: {:04X} object 0x{:016X}, vtable +0x{:X}", subject.image, object,
+                 vtable - module.base);
+
     std::uintptr_t image_id_fn = 0;
     std::uintptr_t count_fn = 0;
     std::uintptr_t name_fn = 0;
@@ -149,6 +152,9 @@ void enumerate(std::uintptr_t module_base, std::uintptr_t array, const Subject& 
         logger::info("toc: {:04X} -- its vtable could not be read", subject.image);
         return;
     }
+
+    logger::info("toc:   +0x1D8 -> +0x{:X}   +0x280 -> +0x{:X}   +0x2A0 -> +0x{:X}",
+                 image_id_fn - module.base, count_fn - module.base, name_fn - module.base);
 
     // The gate. Ask the object the one thing already known about it.
     std::uint32_t reported = 0;
@@ -175,10 +181,20 @@ void enumerate(std::uintptr_t module_base, std::uintptr_t array, const Subject& 
     logger::info("toc: {:04X} confirms its id and reports {} entries -- {}", subject.image, count,
                  subject.why);
 
+    // Not the whole archive any more.
+    //
+    // 1257 calls to +0x2A0 wrote nothing and faulted never, so that slot is not
+    // the name formatter -- re-reading its call site, the caller returns a
+    // separate out-parameter built by +0x368, and +0x2A0 only fills a scratch
+    // buffer along the way. Until the right slot is known from its decompiled
+    // body rather than from its call site, this tries eight entries, not
+    // thousands.
+    constexpr std::uint32_t kTrial = 8;
     char buffer[0x100]{};
     std::uint32_t named = 0;
     std::uint32_t faults = 0;
-    for (std::uint32_t i = 0; i < count; ++i) {
+    const std::uint32_t limit = count < kTrial ? count : kTrial;
+    for (std::uint32_t i = 0; i < limit; ++i) {
         const std::uint32_t handle = (subject.image << 16) | i;
         if (!call_name(name_fn, reinterpret_cast<void*>(object), handle, buffer)) {
             if (++faults > 8) {
@@ -193,10 +209,7 @@ void enumerate(std::uintptr_t module_base, std::uintptr_t array, const Subject& 
         }
         ++named;
 
-        // A handful early, so the shape of a name is visible whatever else happens.
-        if (i < 8) {
-            logger::info("toc:   {:04X}:{:03X}  {}", subject.image, i, buffer);
-        }
+        logger::info("toc:   {:04X}:{:03X}  {}", subject.image, i, buffer);
         for (const Wanted& want : kWanted) {
             if (want.image != subject.image || !contains(buffer, want.name)) {
                 continue;
@@ -210,8 +223,8 @@ void enumerate(std::uintptr_t module_base, std::uintptr_t array, const Subject& 
             }
         }
     }
-    logger::info("toc: {:04X} done -- {} of {} entries named, {} fault(s)", subject.image, named,
-                 count, faults);
+    logger::info("toc: {:04X} done -- {} of {} tried entries named, {} fault(s)", subject.image,
+                 named, limit, faults);
 }
 
 DWORD WINAPI run(LPVOID parameter) {
