@@ -760,3 +760,48 @@ and `RpfStreamer` reaches for the same place with
 
 That is the altitude a redirect would have to work at, and it is a bigger
 subsystem than the device layer would have been.
+
+## The asset stores, which a late dump finally revealed
+
+The image dumped early has these encrypted; the one taken after several minutes
+of play does not. That is the whole reason for `Ctrl+Alt+D` and for
+`tools/check-dump.py`.
+
+RAGE keeps a table of asset store names in `.rdata`, sixteen bytes apart:
+
+```
++0x36700F8  ClipStore        the clip dictionaries -- where the sack clip lives
++0x3670108  AnimStore
++0x3670118  ClothStore
++0x3670128  DrawableStore
++0x3670138  DwdStore
+   ...
++0x3670510  TxdStore
++0x36682E8  MetaDataStore
+```
+
+**`ClipStore`'s constructor is at `+0x2B85B0C`** and reads plainly:
+
+```c
+AssetStore(this, "ClipStore", 0x43, 1, 0x492, 0, 1, 0x3A);
+*this = &vtable_at_0x366DBB8;
+```
+
+`0x3A` is 58 -- the resource version measured in the sack's own `.ycd` files, so
+that argument is the version a store expects. `0x492` is 1170, which reads like
+the slot capacity, and `0x43` is passed to a function that returns a string, so
+it is likely the file extension this store owns.
+
+**The base constructor is at `+0x2B84FEC`** and lays the object out: a vtable at
+`+0`, `0xFFFFFFFF` at `+8`, the version at `+0x2C`, the type at `+0x30`, and at
+`+0x38` a sub-object initialised with the store's name and a stride of `0x20`,
+which is where the slots will be.
+
+**Why this matters.** An asset store is the thing that answers "which archive
+owns this name". Every layer above it was measured and found not to carry that:
+the DLC content lists name archives only, the metadata parser never sees widget
+`.ymt`, and `fiDevice` resolves archives but never their contents. This is the
+altitude a closed redirect has to work at, and for the first time it is legible.
+
+What is still needed is the store's own interface -- the slot lookup and whatever
+registers a slot when an archive mounts. That is the vtable at `+0x366DBB8`.
