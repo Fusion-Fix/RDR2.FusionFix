@@ -2005,3 +2005,45 @@ cs_micahbell_ms1_hair_002   0C57:36C -> 0AC5:0D6
 The refusal on `from_image` matters beyond this session: if a later patch moves
 the override into a different pack, this stops instead of writing a stale answer
 over a newer one.
+
+## The timer, thought through once more
+
+Two things were re-checked rather than re-argued.
+
+**The base widget archive is not mounted.** Earlier this was inferred from an
+unbroken block; `archives.txt` now says it outright -- the only archive in the
+whole image array with `widget` in its path is `0047`,
+`update:/x64/data/ui/widgets.rpf`. The base copy exists on disk and is never
+mounted, because the update copy shadows it, and a rebind can only aim at
+something that has an image id.
+
+That is worth stating because the *shape* of the objection changed. Swapping
+`widgets.rpf` wholesale was rejected on collateral: 202 files differ and 137 have
+no base equivalent. A rebind touches one slot and would have had no collateral at
+all -- so that objection had stopped applying, and only the mounting one still
+holds. It happens to be sufficient.
+
+**And all three searches for the placeholder looked in the same place.** 64 KB
+from the asset pointer, then 256 KB, then following absolute pointers out of that
+window. They found the binding paths, so strings do live there. What they
+establish is that the literals are not *there* -- not that they are nowhere.
+
+A compiled `.ymt` need not be one contiguous allocation, and RAGE resources
+commonly address their own parts by offset rather than by pointer, which a
+pointer scan discards as too small to be an address. Three negatives in one
+neighbourhood are one negative.
+
+### The experiment that would settle it
+
+Sweep the whole address space for a standalone `12:34`.
+
+It is the timer's own `RawText` placeholder, sitting in the same file beside the
+message's, and it is short but rare. If it exists anywhere in the process, then
+`RawText` literals survive as text after all and whatever region holds it is the
+structure to work on. If it exists nowhere, they do not survive in any form this
+approach can reach, and the whole direction is closed rather than merely
+unproductive.
+
+Either answer ends a line of enquiry, which is more than the last three runs
+managed. It reads only, skips executable images, and stops after 6 GB or 30
+seconds rather than scanning until something gives.

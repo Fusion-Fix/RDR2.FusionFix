@@ -370,6 +370,94 @@ void follow_pointers(std::uintptr_t base) {
     }
 }
 
+// The whole process, once, for one very unusual string.
+//
+// Three searches have now failed to find the widget's placeholder, and every one
+// of them looked in a window measured from the asset pointer -- 64 KB, then 256
+// KB, then following absolute pointers out of it. What they proved is that the
+// literals are not *there*, not that they are nowhere: a compiled .ymt need not
+// be one contiguous block, and RAGE resources commonly address their own parts
+// by relative offset, which a pointer scan discards as too small to be an
+// address.
+//
+// So this stops guessing where and asks the address space. "12:34" is the
+// deciding needle: it is the timer's own RawText placeholder, it is short but
+// rare, and if it exists anywhere in the process then RawText literals survive
+// as text and the region holding it is the structure to work with. If it exists
+// nowhere, they do not survive at all, and no amount of further searching in
+// this direction is worth a run.
+//
+// Reads only, skips executable images, and stops on a budget rather than
+// scanning until something gives.
+void sweep_process(const char* const* needles) {
+    constexpr std::size_t kMaxBytes = 6ull * 1024 * 1024 * 1024;
+    constexpr DWORD kMaxMilliseconds = 30 * 1000;
+    constexpr int kMaxHits = 24;
+
+    const DWORD started = GetTickCount();
+    std::size_t scanned = 0;
+    int hits = 0;
+    std::vector<std::uint8_t> buffer;
+
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    auto address = reinterpret_cast<std::uintptr_t>(info.lpMinimumApplicationAddress);
+    const auto limit = reinterpret_cast<std::uintptr_t>(info.lpMaximumApplicationAddress);
+
+    while (address < limit && scanned < kMaxBytes && hits < kMaxHits) {
+        if (GetTickCount() - started > kMaxMilliseconds) {
+            logger::info("sweep: out of time after {} MB", scanned / (1024 * 1024));
+            break;
+        }
+        MEMORY_BASIC_INFORMATION region{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(address), &region, sizeof(region)) == 0) {
+            break;
+        }
+        address = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
+
+        const bool readable = region.State == MEM_COMMIT && region.Type != MEM_IMAGE &&
+                              (region.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
+                                                 PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)) != 0 &&
+                              (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0;
+        if (!readable || region.RegionSize == 0 || region.RegionSize > 512ull * 1024 * 1024) {
+            continue;
+        }
+
+        buffer.resize(region.RegionSize);
+        if (!copy_guarded(reinterpret_cast<std::uintptr_t>(region.BaseAddress), buffer.data(),
+                          buffer.size())) {
+            continue;
+        }
+        scanned += buffer.size();
+
+        for (const char* const* cursor = needles; *cursor != nullptr && hits < kMaxHits; ++cursor) {
+            const std::size_t length = std::strlen(*cursor);
+            for (std::size_t i = 1; i + length + 1 < buffer.size() && hits < kMaxHits; ++i) {
+                if (std::memcmp(buffer.data() + i, *cursor, length) != 0) {
+                    continue;
+                }
+                if (buffer[i - 1] != 0 || buffer[i + length] != 0) {
+                    continue;  // inside a longer word, which is what the last two runs found
+                }
+                const std::uintptr_t at =
+                    reinterpret_cast<std::uintptr_t>(region.BaseAddress) + i;
+                const std::size_t from = i >= 48 ? i - 48 : 0;
+                const std::size_t count = i + 64 < buffer.size() ? i + 64 - from : 0;
+                std::string text;
+                for (std::size_t k = 0; k < count; ++k) {
+                    const std::uint8_t c = buffer[from + k];
+                    text.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
+                }
+                logger::info("sweep: standalone \"{}\" at 0x{:016X}  ({})", *cursor, at,
+                             region.Type == MEM_PRIVATE ? "private" : "mapped");
+                logger::info("sweep:   {}", text);
+                ++hits;
+            }
+        }
+    }
+    logger::info("sweep: {} MB scanned, {} standalone hit(s)", scanned / (1024 * 1024), hits);
+}
+
 void inspect_asset(const Store& store, std::uintptr_t table, const char* name, std::int32_t slot,
                    const char* const* needles) {
     std::uint8_t bytes[32]{};
@@ -559,6 +647,14 @@ DWORD WINAPI watch(LPVOID parameter) {
             }
             inspect_asset(store, table, entry.name, entry.slot,
                           kSubjects[entry.subject].needles);
+
+            // Once, and only for the widget: the sweep is expensive and there is
+            // exactly one question it answers.
+            static bool swept = false;
+            if (!swept && kSubjects[entry.subject].needles != nullptr) {
+                swept = true;
+                sweep_process(kSubjects[entry.subject].needles);
+            }
         }
         Sleep(500);
     }
