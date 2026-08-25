@@ -35,6 +35,30 @@ constexpr const char* kKnownVersion = "1.0.1491.50";
 constexpr const char* kAnchor = "timerMessageString";
 constexpr const char* kPlaceholder = "Message";
 
+// What the widget might have turned the literal into.
+//
+// Writing to all three ASCII candidates while the countdown was on screen
+// changed nothing, and that is the first clean negative in this whole line --
+// the timing was right for once. Which leaves the possibility that the drawn
+// copy is not this byte sequence at all:
+//
+//   the search has been ASCII throughout, and RAGE draws UI text as UTF-16
+//   rschi has written MESSAGE in capitals every single time, which is either
+//   the style uppercasing at draw time or the widget doing it when it builds
+//
+// Both are cheap to look for and neither has been looked for.
+struct Needle {
+    const char* text;
+    bool wide;
+};
+
+constexpr Needle kNeedles[] = {
+    {"Message", false},
+    {"Message", true},
+    {"MESSAGE", false},
+    {"MESSAGE", true},
+};
+
 // The anchor is what makes this safe.
 //
 // `Message` on its own occurs in at least five places, among them
@@ -139,6 +163,27 @@ constexpr const char* kReplacement = "ZZZZZZZ";
 constexpr const char* kReplacement = "";
 #endif
 
+// The marker in the same width as what it replaces.
+bool write_guarded_wide(std::uintptr_t at, const char* text, bool wide) {
+    __try {
+        auto* out = reinterpret_cast<std::uint8_t*>(at);
+        std::size_t i = 0;
+        for (; text[i] != 0; ++i) {
+            out[i * (wide ? 2 : 1)] = static_cast<std::uint8_t>(text[i]);
+            if (wide) {
+                out[i * 2 + 1] = 0;
+            }
+        }
+        out[i * (wide ? 2 : 1)] = 0;
+        if (wide) {
+            out[i * 2 + 1] = 0;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool write_guarded(std::uintptr_t at, const char* text) {
     __try {
         std::size_t i = 0;
@@ -159,21 +204,33 @@ bool write_guarded(std::uintptr_t at, const char* text) {
 // window it was built to catch. This is the same search with the inner loop
 // handed to the C library.
 std::size_t find_standalone(const std::uint8_t* data, std::size_t size, std::size_t from,
-                            const char* text) {
-    const std::size_t length = std::strlen(text);
-    if (size < length + 2) {
+                            const Needle& needle) {
+    const std::size_t chars = std::strlen(needle.text);
+    const std::size_t stride = needle.wide ? 2 : 1;
+    const std::size_t span = chars * stride;
+    if (size < span + stride + 1) {
         return SIZE_MAX;
     }
-    std::size_t i = from < 1 ? 1 : from;
-    while (i + length + 1 <= size) {
+    std::size_t i = from < stride ? stride : from;
+    while (i + span + stride <= size) {
         const auto* hit = static_cast<const std::uint8_t*>(
-            std::memchr(data + i, text[0], size - length - i));
+            std::memchr(data + i, needle.text[0], size - span - stride - i));
         if (hit == nullptr) {
             return SIZE_MAX;
         }
         i = static_cast<std::size_t>(hit - data);
-        if (i >= 1 && data[i - 1] == 0 && data[i + length] == 0 &&
-            std::memcmp(data + i, text, length) == 0) {
+        bool matches = i >= stride;
+        for (std::size_t k = 0; matches && k < chars; ++k) {
+            matches = data[i + k * stride] == static_cast<std::uint8_t>(needle.text[k]);
+            if (matches && needle.wide) {
+                matches = data[i + k * stride + 1] == 0;
+            }
+        }
+        // A terminator on both sides, in the needle's own width.
+        for (std::size_t k = 0; matches && k < stride; ++k) {
+            matches = data[i - stride + k] == 0 && data[i + span + k] == 0;
+        }
+        if (matches) {
             return i;
         }
         ++i;
@@ -250,8 +307,8 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
         // the string once when it is built and keeps its own copy -- so what is
         // wanted is the address that *appears* when a countdown does. Listing
         // them all, run after run, is what makes that difference visible.
-        for (std::size_t j = 0; (j = find_standalone(data, size, j, kPlaceholder)) != SIZE_MAX;
-             ++j) {
+        for (const Needle& needle : kNeedles)
+        for (std::size_t j = 0; (j = find_standalone(data, size, j, needle)) != SIZE_MAX; ++j) {
             const auto base = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
             const std::size_t from = j >= 40 ? j - 40 : 0;
             const std::size_t count = j + 48 < size ? j + 48 - from : 0;
@@ -262,7 +319,8 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
             }
             const std::uintptr_t at = base + j;
             const bool known = g_have_baseline && in_baseline(at);
-            logger::info("timer: \"{}\" at 0x{:016X}  {}{}", kPlaceholder, at, context,
+            logger::info("timer: \"{}\" ({}) at 0x{:016X}  {}{}", needle.text,
+                         needle.wide ? "utf-16" : "ascii", at, context,
                          g_have_baseline ? (known ? "   [was there before]" : "   <-- NEW") : "");
             ++seen;
 
@@ -276,9 +334,10 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
             ++candidates;
 
             DWORD before = 0;
-            const std::size_t span = std::strlen(kPlaceholder) + 1;
+            const std::size_t stride = needle.wide ? 2 : 1;
+            const std::size_t span = (std::strlen(needle.text) + 1) * stride;
             const bool protection = make_writable(at, span, &before);
-            if (!write_guarded(at, kReplacement)) {
+            if (!write_guarded_wide(at, kReplacement, needle.wide)) {
                 logger::info("timer: writing 0x{:016X} failed", at);
                 continue;
             }
@@ -286,9 +345,8 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
                 DWORD ignored = 0;
                 VirtualProtect(reinterpret_cast<LPVOID>(at), span, before, &ignored);
             }
-            char proof[16]{};
-            if (!copy_guarded(at, reinterpret_cast<std::uint8_t*>(proof), sizeof(proof) - 1) ||
-                std::strcmp(proof, kReplacement) != 0) {
+            std::uint8_t proof[32]{};
+            if (!copy_guarded(at, proof, sizeof(proof) - 2) || proof[0] != 'Z') {
                 logger::info("timer: the write at 0x{:016X} did not take", at);
                 continue;
             }
@@ -296,13 +354,15 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
             logger::info("timer: the new one at 0x{:016X} is now \"{}\"", at, kReplacement);
         }
 
-        for (std::size_t i = 1; (i = find_standalone(data, size, i, kAnchor)) != SIZE_MAX; ++i) {
+        constexpr Needle anchor{kAnchor, false};
+        constexpr Needle plain{kPlaceholder, false};
+        for (std::size_t i = 1; (i = find_standalone(data, size, i, anchor)) != SIZE_MAX; ++i) {
 
             // Walk back to the nearest standalone placeholder.
             const std::size_t back = i > kLookBack ? i - kLookBack : 1;
             std::size_t found = 0;
             for (std::size_t j = back; j < i;) {
-                const std::size_t hit = find_standalone(data, i, j, kPlaceholder);
+                const std::size_t hit = find_standalone(data, i, j, plain);
                 if (hit == SIZE_MAX) {
                     break;
                 }
@@ -351,9 +411,8 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
     if (candidates_out != nullptr) {
         *candidates_out = candidates;
     }
-    logger::info("timer: {} MB in {} ms, {} standalone \"{}\", {} anchored, {} written",
-                 scanned / (1024 * 1024), GetTickCount() - started, seen, kPlaceholder, candidates,
-                 blanked);
+    logger::info("timer: {} MB in {} ms, {} standalone hit(s), {} anchored, {} written",
+                 scanned / (1024 * 1024), GetTickCount() - started, seen, candidates, blanked);
     return blanked;
 }
 
