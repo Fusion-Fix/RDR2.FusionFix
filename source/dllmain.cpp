@@ -22,6 +22,7 @@
 #include "parseprobe.h"
 #include "rebind.h"
 #include "storeprobe.h"
+#include "toc.h"
 #include "tocprobe.h"
 #include "config.h"
 #include "dump.h"
@@ -578,6 +579,7 @@ DWORD WINAPI worker(LPVOID) {
         deviceprobe::init(module.base);
         storeprobe::init(module.base, config::current().datafile_redirects);
         rebind::init(module.base);
+        toc::init(module.base);
     }
 
     // Both compile to nothing without --with-research-tools. They are scaffolding
