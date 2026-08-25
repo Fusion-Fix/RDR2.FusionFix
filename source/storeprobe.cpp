@@ -429,9 +429,15 @@ DWORD WINAPI run(LPVOID parameter) {
     }
     logger::info("store: the map filled after {} s", waited);
 
-    // Let the load finish before walking it, then twice more: whether the map
-    // grows while the world streams around you is now the open question.
-    Sleep(10 * 1000);
+    // Let the load finish before walking it, and let rebind::apply go first --
+    // its write lands at +10 s, so reporting at +20 s shows the result rather
+    // than racing it.
+    //
+    // The store primitives below predate `assetstore.h` and duplicate it. They
+    // stay until the rebind experiment has been run: this is the measuring
+    // instrument, and re-typing it the day it is needed is how a wrong reading
+    // gets believed.
+    Sleep(20 * 1000);
     report(module_base, "on load");
     Sleep(60 * 1000);
     report(module_base, "+60s");
