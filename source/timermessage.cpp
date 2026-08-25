@@ -177,23 +177,38 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
     if (candidates_out != nullptr) {
         *candidates_out = candidates;
     }
-    logger::info("timer: {} MB scanned, {} candidate(s), {} blanked", scanned / (1024 * 1024),
-                 candidates, blanked);
+    if (candidates != 0 || blanked != 0) {
+        logger::info("timer: {} MB scanned, {} candidate(s), {} blanked", scanned / (1024 * 1024),
+                     candidates, blanked);
+    }
     return blanked;
 }
 
 DWORD WINAPI run(LPVOID) {
-    // Late enough that the widget set is in memory, and repeated because the
-    // block may not exist until something has asked for a countdown.
-    for (int attempt = 0; attempt < 20; ++attempt) {
-        Sleep(60 * 1000);
+    // Early, then on and on.
+    //
+    // The first version waited a minute before looking, and the one run that
+    // found the string blanked it nine seconds after the countdown was already
+    // on screen -- the write was right and there was nothing left to watch it
+    // change. Looking at fifteen seconds gets there before all but the most
+    // determined player.
+    //
+    // And it keeps looking after a success. Whether the block is a template that
+    // survives or something re-parsed per use is not known, and a placeholder
+    // that comes back would otherwise be a mystery rather than a log line.
+    Sleep(15 * 1000);
+    std::size_t total = 0;
+    for (int attempt = 0; attempt < 200; ++attempt) {
         std::size_t candidates = 0;
-        if (apply(true, &candidates) > 0) {
-            return 0;
-        }
-        if (candidates == 0) {
+        const std::size_t blanked = apply(true, &candidates);
+        total += blanked;
+        if (blanked == 0 && candidates == 0 && attempt < 4) {
             logger::info("timer: nothing to blank yet, attempt {}", attempt + 1);
         }
+        if (blanked > 0 && total > blanked) {
+            logger::info("timer: it came back and was blanked again ({} times now)", total);
+        }
+        Sleep(30 * 1000);
     }
     return 0;
 }
