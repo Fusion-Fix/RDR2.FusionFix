@@ -1270,3 +1270,29 @@ What that needs first is the store's global instance, found the way ClipStore's
 was: xref its constructor, read the pointer the constructor is called on. The
 names table at `+0x3670108` onwards lists the candidates, `MetaDataStore` at
 `+0x36682E8` among them.
+
+### MetaDataStore, found the same way in four steps
+
+The recipe from ClipStore generalises exactly, and takes about two minutes:
+
+1. xref the name string -- `"MetaDataStore"` at `+0x36682E8` -- to its one reader
+2. that reader is the constructor, `+0x2B054DC`; it passes the name to the base
+   constructor and installs vtable `+0x3668128`
+3. xref the constructor to its one call site, `+0xE4820`
+4. read the pointer it is constructed on
+
+```
+MetaDataStore   instance +0x59B3E00   capacity 585   stride 0x18
+ClipStore       instance +0x5A9B830   capacity 1170  stride 0x20
+```
+
+**The stride differs**, and that is the one thing that would have gone wrong
+quietly. Every other field sits where ClipStore's does -- base index at `+0x08`,
+pool at `+0x38`, map at `+0x78`/`+0x80`/`+0x88` -- so a hardcoded `0x20` would
+have read plausible nonsense out of the wrong offsets rather than failing. The
+code reads the stride from `+0x54` instead, so it needed no change.
+
+The probe is now store-generic and dumps both maps. What it asks MetaDataStore is
+whether the countdown widget is registered there at all, under any of eight
+spellings of `core/countdown_timer.ymt`. If one hits, the timer bug stops being
+out of reach.
