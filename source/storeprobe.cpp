@@ -35,10 +35,16 @@ struct Subject {
     const char* const* names;
     std::size_t name_count;
 
-    // What to look for inside the loaded asset, if anything. Only the timer
-    // widget has a string worth finding; searching a clip dictionary for it
-    // produced a "not in the first 64 KB" line that meant nothing at all.
-    const char* needle;
+    // What to look for inside the loaded asset, if anything, terminated by a
+    // null pointer.
+    //
+    // "Message" alone was not enough: both hits it produced were substrings of
+    // the binding paths timerMessageString and isTimerMessageLow, and a
+    // standalone literal has never been seen. So the list now carries controls.
+    // "12:34" is the decisive one -- it is the timer's own RawText placeholder,
+    // so if it is absent then RawText literals do not survive parsing as plain
+    // text and the byte-sized fix does not exist in that form.
+    const char* const* needles;
 };
 
 // The first seven were guesses off the archive name and all seven missed, which
@@ -89,11 +95,19 @@ const char* const kClothNames[] = {
     "cs_micahbell_ms1_coat_000.yld",
 };
 
+const char* const kMetaNeedles[] = {
+    "Message",      // the placeholder, and a substring of two binding paths
+    "12:34",        // the control: the timer's own placeholder beside it
+    "TXT_Message",  // the widget name, to tell the two kinds of hit apart
+    "HUD_SCORE",    // a style name, to show what else survives as text
+    nullptr,
+};
+
 const Subject kSubjects[] = {
     {"clip", assetstore::kClipStore, "clipstore-map.txt", kClipNames,
      sizeof(kClipNames) / sizeof(kClipNames[0]), nullptr},
     {"meta", 0x59B3E00, "metadatastore-map.txt", kMetaNames,
-     sizeof(kMetaNames) / sizeof(kMetaNames[0]), "Message"},
+     sizeof(kMetaNames) / sizeof(kMetaNames[0]), kMetaNeedles},
     {"cloth", 0x5A8A810, "clothstore-map.txt", kClothNames,
      sizeof(kClothNames) / sizeof(kClothNames[0]), nullptr},
 };
@@ -207,8 +221,59 @@ void report_block(const Store& store, std::uintptr_t table, const char* name, st
 // a design-time placeholder, <RawText>Message</RawText>, which shows on screen
 // whenever the binding behind it is empty -- that is the whole of the timer bug.
 // Finding it in the loaded template is what would turn the fix into one byte.
-void inspect_asset(const Store& store, std::uintptr_t table, const char* name,
-                   std::int32_t slot, const char* needle) {
+// Look for one string in the asset's first 64 KB.
+//
+// Reports whether each hit stands alone. That is the whole question: a hit
+// inside `timerMessageString` is a binding path and means nothing, while a
+// null-terminated literal on its own is the placeholder a fix would blank.
+void search_for(std::uintptr_t base, const char* needle) {
+    constexpr std::size_t kWindow = 64 * 1024;
+    constexpr std::size_t kStep = 4096;
+    const std::size_t length = std::strlen(needle);
+    int found = 0;
+    for (std::size_t offset = 0; offset + kStep <= kWindow && found < 8; offset += kStep) {
+        std::uint8_t page[kStep]{};
+        if (!copy_guarded(base + offset, page, kStep)) {
+            break;
+        }
+        for (std::size_t i = 1; i + length * 2 < kStep; ++i) {
+            bool ascii = true;
+            bool wide = true;
+            for (std::size_t k = 0; k < length; ++k) {
+                ascii = ascii && page[i + k] == static_cast<std::uint8_t>(needle[k]);
+                wide = wide && page[i + k * 2] == static_cast<std::uint8_t>(needle[k]) &&
+                       page[i + k * 2 + 1] == 0;
+            }
+            if (!ascii && !wide) {
+                continue;
+            }
+            const bool standalone =
+                ascii && page[i - 1] == 0 && page[i + length] == 0;
+            logger::info("asset:   \"{}\" ({}{}) at asset+0x{:X}  ->  0x{:016X}", needle,
+                         wide ? "utf-16" : "ascii", standalone ? ", standalone" : ", inside a word",
+                         offset + i, base + offset + i);
+
+            const std::size_t from = i >= 48 ? i - 48 : 0;
+            const std::size_t count = i + 64 < kStep ? i + 64 - from : kStep - from;
+            std::string text;
+            text.reserve(count);
+            for (std::size_t k = 0; k < count; ++k) {
+                const std::uint8_t c = page[from + k];
+                text.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
+            }
+            logger::info("asset:     -48 .. +64  {}", text);
+            if (++found >= 8) {
+                break;
+            }
+        }
+    }
+    if (found == 0) {
+        logger::info("asset:   \"{}\" is not in the first 64 KB", needle);
+    }
+}
+
+void inspect_asset(const Store& store, std::uintptr_t table, const char* name, std::int32_t slot,
+                   const char* const* needles) {
     std::uint8_t bytes[32]{};
     std::uint8_t flag = 0;
     if (!assetstore::read_slot(store, slot, bytes, &flag)) {
@@ -223,61 +288,15 @@ void inspect_asset(const Store& store, std::uintptr_t table, const char* name,
     logger::info("asset: \"{}\" slot {} -- pointer 0x{:016X}, {} reference(s), state {}", name,
                  slot, reinterpret_cast<std::uintptr_t>(asset), references,
                  have ? (stream[1] & assetstore::kStateMask) : 99);
-    if (asset == nullptr) {
+    if (asset == nullptr || needles == nullptr) {
         return;
     }
 
-    // Bounded, page by page, and every read guarded: this is a pointer into the
+    // Bounded, page by page, every read guarded: this is a pointer into the
     // game's heap and the size of what it points at is unknown.
-    if (needle == nullptr) {
-        return;
-    }
-    constexpr std::size_t kWindow = 64 * 1024;
-    constexpr std::size_t kStep = 4096;
     const auto base = reinterpret_cast<std::uintptr_t>(asset);
-    const char* kNeedle = needle;
-    const std::size_t kNeedleLength = std::strlen(needle);
-    int found = 0;
-    for (std::size_t offset = 0; offset + kStep <= kWindow && found < 8; offset += kStep) {
-        std::uint8_t page[kStep]{};
-        if (!copy_guarded(base + offset, page, kStep)) {
-            break;
-        }
-        for (std::size_t i = 0; i + kNeedleLength * 2 < kStep; ++i) {
-            bool ascii = true;
-            bool wide = true;
-            for (std::size_t k = 0; k < kNeedleLength; ++k) {
-                ascii = ascii && page[i + k] == static_cast<std::uint8_t>(kNeedle[k]);
-                wide = wide && page[i + k * 2] == static_cast<std::uint8_t>(kNeedle[k]) &&
-                       page[i + k * 2 + 1] == 0;
-            }
-            if (!ascii && !wide) {
-                continue;
-            }
-            logger::info("asset:   \"{}\" ({}) at asset+0x{:X}  ->  0x{:016X}", needle,
-                         wide ? "utf-16" : "ascii", offset + i, base + offset + i);
-
-            // Which of several hits is the one to change is decided by what
-            // surrounds it. `TXT_Message` is the widget's own name and carries
-            // the binding; blanking that would break the thing being fixed.
-            // Only a standalone, null-terminated literal is a candidate.
-            const std::size_t from = i >= 48 ? i - 48 : 0;
-            const std::size_t count = i + 64 < kStep ? i + 64 - from : kStep - from;
-            std::string text;
-            text.reserve(count);
-            for (std::size_t k = 0; k < count; ++k) {
-                const std::uint8_t c = page[from + k];
-                text.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
-            }
-            logger::info("asset:     -48 .. +64  {}", text);
-            logger::info("asset:     bytes       {}", hex(page + from, count > 48 ? 48 : count));
-            if (++found >= 8) {
-                break;
-            }
-        }
-    }
-    if (found == 0) {
-        logger::info("asset:   \"{}\" is not in the first {} KB", needle, kWindow / 1024);
+    for (const char* const* cursor = needles; *cursor != nullptr; ++cursor) {
+        search_for(base, *cursor);
     }
 }
 
@@ -372,7 +391,7 @@ void report(std::uintptr_t module_base, std::size_t subject, const char* when) {
                      flag);
         logger::info("store:     slot bytes {}", hex(bytes, store.stride > 32 ? 32 : store.stride));
         report_block(store, table, name, slot);
-        inspect_asset(store, table, name, slot, what.needle);
+        inspect_asset(store, table, name, slot, what.needles);
     }
 }
 
@@ -436,7 +455,8 @@ DWORD WINAPI watch(LPVOID parameter) {
                 logger::info("asset: \"{}\" slot {} unloaded", entry.name, entry.slot);
                 continue;
             }
-            inspect_asset(store, table, entry.name, entry.slot, kSubjects[entry.subject].needle);
+            inspect_asset(store, table, entry.name, entry.slot,
+                          kSubjects[entry.subject].needles);
         }
         Sleep(500);
     }

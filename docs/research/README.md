@@ -1495,3 +1495,50 @@ marks a cutscene asset, and cutscene archives arrive through DLC packs with
 `datafiles.cpp` already rewrites. Finding the archive is the work: `deviceprobe`
 logs every path the resolver sees, so the question is whether one of them carries
 these four files and has a `platform:/` twin.
+
+### The placeholder has never actually been seen
+
+A second sighting of the loaded widget, and it reads quite differently:
+
+```
+asset+0x45   ....timerMessageString....
+asset+0x187  ....isTimerMessageLow....
+```
+
+Both hits are the search term sitting *inside* another string. Those are the
+binding paths, stored as plain text -- and both contain "Message" as a substring.
+The three hits from the run before, at higher offsets in a differently laid out
+load, were most likely the same thing.
+
+**So a standalone literal has never been observed, and the fix as described does
+not yet have a target.** The claim that "the string lives in the loaded template"
+was read off a match that proves only that the *word* is present.
+
+The next run answers it with a control rather than another guess. `12:34` is the
+timer's own `RawText` placeholder, sitting in the same file beside the message's;
+if `RawText` literals survive parsing as plain text then it is there. If it is
+not, they do not, and the byte-sized fix does not exist in this form -- the
+lever would be wherever the parser turns a literal into whatever it becomes.
+`TXT_Message` and `HUD_SCORE` go along as further controls, and every hit now
+says whether it stands between two null bytes or sits inside a longer word.
+
+## GetDevice does not hand out one object per archive
+
+The idea was that a packfile carries its own image id, which would turn every
+binding this project reads -- `0C57`, `0E47`, `083D` -- into an archive name.
+Dumping the first 0x80 bytes of each device the resolver returns settles it:
+
+```
+64 dumps, 33 distinct paths, 3 distinct device objects
+   0x7FF6A59582D0   26 paths   (appdata0.rpf and friends)
+   0x241529E8870     5 paths   (audio archives)
+   0x241528E9400     2 paths
+```
+
+`GetDevice` returns the *containing* device, not a per-archive object, and
+`0x0047` appears in none of the dumps. There is nothing at this layer to carry an
+id, which also sharpens an older note: the resolver was known to see archives
+rather than their contents, and it turns out not even to see them individually.
+
+The mapping has to live in the packfile manager's own array, indexed by exactly
+that id. Finding it is the ClipStore recipe again and wants Ghidra open.
