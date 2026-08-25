@@ -555,8 +555,18 @@ DWORD WINAPI worker(LPVOID) {
 
     datafiles::init(module.base);
 
-    parseprobe::init(module.base);
-    deviceprobe::init(module.base);
+    // Off while a dump is being taken.
+    //
+    // MinHook writes an E9 at the start of everything it hooks, and the image
+    // dump copies those bytes like any others. The last dump was useless for
+    // exactly this: deviceprobe hooks the packfile Open, which is the one
+    // function the dump was taken to read. A hook and a dump of the same
+    // function are mutually exclusive.
+    constexpr bool kProbesWhileDumping = false;
+    if (kProbesWhileDumping) {
+        parseprobe::init(module.base);
+        deviceprobe::init(module.base);
+    }
 
     // Both compile to nothing without --with-research-tools. They are scaffolding
     // for one investigation, not features, and an ini key for them only invites
