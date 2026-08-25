@@ -207,11 +207,12 @@ Only on game version 1.0.1491.50.
 </details>
 
 <details>
-<summary><b>Micah's hair and coat look wrong in cutscenes</b> — the pre-patch cloth is restored</summary>
+<summary><b>Micah's hair looks wrong in cutscenes</b> — the pre-patch version is restored</summary>
 
-Micah's hair and coat move badly in the cutscenes they appear in. The base game
-shipped cloth that works; a patch pack replaced these four pieces with versions
-that do not.
+In the cutscenes Micah appears in, his hair does not look the way it did at
+release. A patch pack replaced the cloth assets for this character, and the
+replacements are what the game loads now. All four of them are put back, since
+the pack replaced them as a set.
 
 This one could not be fixed the way the sack was. There is no base copy of that
 patch archive to point at -- thirteen copies of it exist and every one belongs to
@@ -221,7 +222,7 @@ while nothing is using them. Nothing is removed, no file is touched, and if a
 future patch moves these files somewhere else the plugin notices and leaves them
 alone rather than guessing.
 
-No setting. Broken cloth is a defect, not a preference.
+No setting. A broken asset is a defect, not a preference.
 
 Only on game version 1.0.1491.50.
 [How it was found](docs/research/README.md)
