@@ -415,11 +415,47 @@ to claim.** So the frames themselves are being timed now, from the letterbox
 update the game already calls once a frame: every frame over 50 ms is logged,
 and every ten seconds a count of frames, average, and how many fell below 30 fps.
 
+**Timed with a relative threshold, the town is measurably rougher -- but there is
+no stutter.** Riding out, in and out again, every spike over twice the recent
+average fell inside the loading screen. After that, three minutes without one.
+What does move is the slowest one percent of frames, alongside the VRAM climb:
+
+```
+17:28:21   1% low 12.5 ms (80 fps)    VRAM 4658 MB
+17:28:41   1% low 14.6 ms (68 fps)    VRAM 5058
+17:29:21   1% low 15.9 ms (63 fps)    VRAM 5206
+17:30:11   1% low 15.9 ms (63 fps)    VRAM 5781
+17:31:01   1% low 12.5 ms (80 fps)    (out again)
+```
+
+A floor dropping from 80 to 63 fps and coming back, which is exactly what the
+player described -- "rougher", not "it hitches". The mods describe a second at 30
+fps caused by a dump. Neither the dump nor the second exists here.
+
+One run and ten-second windows, so this is consistent rather than proven. Two or
+three repetitions of the same shape would settle it.
+
 **The fix could still work for a different reason than its author gives.** If
 `aiTextureMaxMem` sizes a staging pool on the CPU side, one too small would mean
 the same textures being uploaded again and again -- which is exactly this
 hitching, and would show up in neither counter. That is a hypothesis, not a
 measurement, and the frame timing is the first step toward testing it.
+
+## 11. Crackling audio, per session
+
+Noticed by rschi: sometimes the game's sound crackles, and it is decided for the
+whole session -- either broken from launch until restart, or fine throughout.
+Never seen to change mid-session.
+
+That shape is the useful part of the report. Something chosen once at startup
+behaves differently: a device format, a buffer size, an audio endpoint picked
+from whatever was default at launch. It is not load-dependent, or it would come
+and go.
+
+Nothing measured yet. Worth an hour when the current threads are finished, and
+worth doing the same way: the audio side is reachable through Windows APIs --
+WASAPI's initialisation carries the format and buffer size -- so it may not need
+a game address at all, like the input lag fix.
 
 ## Deliberately not on this list
 
