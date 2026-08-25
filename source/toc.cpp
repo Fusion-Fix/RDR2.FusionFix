@@ -204,6 +204,20 @@ void scan_entries(std::uint32_t image, std::uintptr_t object, std::uint32_t coun
                     continue;
                 }
                 ++hits;
+                {
+                    // The full entry for every hit. cs_micahbell_ms1_hair_001
+                    // matches two consecutive entries in both archives, which
+                    // RPF8 hashing without the extension would explain, and the
+                    // bytes are what would tell the pair apart if the wrong one
+                    // were ever picked.
+                    std::string dump;
+                    for (std::uint8_t b : bytes) {
+                        char pair[4]{};
+                        std::snprintf(pair, sizeof(pair), "%02X", b);
+                        dump += pair;
+                    }
+                    logger::info("toc:     entry {:03X}  {}", i, dump);
+                }
                 if (image == 0x0C57 && want.expected_in_0C57 >= 0) {
                     logger::info("toc:   {:04X}:{:03X} +0x{:02X}  {}   (streaming table says"
                                  " {:03X}: {})",

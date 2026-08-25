@@ -96,6 +96,95 @@ bool safe_to_write(const assetstore::Store& store, std::uintptr_t table, std::in
     return true;
 }
 
+// Rebinds whose target came from an archive's table of contents.
+//
+// The neighbour rule cannot help here: ClothStore registers in no blocks at all,
+// 445 runs across 467 entries, so nothing beside a slot states what it used to
+// be. The evidence is elsewhere and it is firmer -- the base archive still holds
+// these four names, and the entry index each one has there was read out of the
+// packfile's own table.
+//
+// The same read found all four in the patch archive at exactly the indices the
+// streaming table already gave, which is how the layout was checked before any
+// of this was believed.
+struct Explicit {
+    std::uintptr_t store_rva;
+    const char* name;
+    std::uint32_t from_image;  // refuse unless it currently reads this
+    std::uint32_t to_image;
+    std::uint32_t to_index;
+    const char* why;
+};
+
+constexpr std::uintptr_t kClothStore = 0x5A8A810;
+
+constexpr Explicit kExplicit[] = {
+    {kClothStore, "cs_micahbell_ms1_coat_000", 0x0C57, 0x0AC5, 0x001, "Micah's coat"},
+    {kClothStore, "cs_micahbell_ms1_hair_000", 0x0C57, 0x0AC5, 0x0F4, "Micah's hair"},
+    {kClothStore, "cs_micahbell_ms1_hair_001", 0x0C57, 0x0AC5, 0x09C, "Micah's hair"},
+    {kClothStore, "cs_micahbell_ms1_hair_002", 0x0C57, 0x0AC5, 0x0D6, "Micah's hair"},
+};
+
+void apply_explicit(std::uintptr_t module_base, std::uintptr_t table) {
+    for (const Explicit& want : kExplicit) {
+        assetstore::Store store{};
+        if (!assetstore::read_store(module_base + want.store_rva, &store)) {
+            continue;
+        }
+        const std::int32_t slot = assetstore::find_slot(store, assetstore::joaat(want.name));
+        if (slot < 0) {
+            logger::info("rebind: \"{}\" is not registered", want.name);
+            continue;
+        }
+
+        std::uint32_t stream[2]{};
+        if (!assetstore::read_stream_entry(table, store.base_index + slot, stream)) {
+            logger::info("rebind: \"{}\" slot {} could not be read", want.name, slot);
+            continue;
+        }
+        const assetstore::Binding now = assetstore::unpack(stream[0]);
+
+        // Refuse unless the situation is the measured one. If a future patch
+        // moves the override to another pack, this stops rather than writing a
+        // stale answer over it.
+        if (now.image != want.from_image) {
+            logger::info("rebind: \"{}\" reads {:04X}:{:03X}, expected archive {:04X} -- leaving it",
+                         want.name, now.image, now.index, want.from_image);
+            continue;
+        }
+        if ((stream[1] & assetstore::kStateMask) != 0) {
+            logger::info("rebind: \"{}\" is already loaded -- leaving it", want.name);
+            continue;
+        }
+
+        std::uint8_t bytes[32]{};
+        std::uint8_t flag = 0;
+        if (!assetstore::read_slot(store, slot, bytes, &flag) ||
+            (flag & assetstore::kSlotFree) != 0) {
+            continue;
+        }
+        if (*reinterpret_cast<const std::uint32_t*>(bytes + 8) != 0 ||
+            *reinterpret_cast<void* const*>(bytes) != nullptr) {
+            logger::info("rebind: \"{}\" is referenced -- leaving it", want.name);
+            continue;
+        }
+
+        const assetstore::Binding wanted{want.to_image, want.to_index};
+        if (!assetstore::write_stream_binding(table, store.base_index + slot, wanted.packed())) {
+            logger::info("rebind: writing \"{}\" failed", want.name);
+            continue;
+        }
+        std::uint32_t after[2]{};
+        if (!assetstore::read_stream_entry(table, store.base_index + slot, after) ||
+            after[0] != wanted.packed()) {
+            logger::info("rebind: \"{}\" did not take the write", want.name);
+            continue;
+        }
+        logger::info("rebind: \"{}\" slot {}, {:04X}:{:03X} -> {:04X}:{:03X}   ({})", want.name,
+                     slot, now.image, now.index, wanted.image, wanted.index, want.why);
+    }
+}
+
 void apply(std::uintptr_t module_base) {
     assetstore::Store store{};
     if (!assetstore::read_store(module_base + assetstore::kClipStore, &store)) {
@@ -107,6 +196,8 @@ void apply(std::uintptr_t module_base) {
         logger::info("rebind: the streaming table could not be read");
         return;
     }
+
+    apply_explicit(module_base, table);
 
     for (const Target& entry : kTargets) {
         const std::uint32_t hash = assetstore::joaat(entry.dictionary);

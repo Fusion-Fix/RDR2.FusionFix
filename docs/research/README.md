@@ -1950,3 +1950,58 @@ and the offset it turns up at is part of the answer.
 And it checks itself: those same four names sit in `0C57` at indices already read
 from the streaming table, `00A`, `26E`, `36C` and `417`. Finding them there by
 hash confirms the layout before any weight is put on what `0AC5` says.
+
+## Found: the entry indices Micah's cloth had before the patch
+
+The self-check first, because nothing rests on the rest of it otherwise:
+
+```
+0C57:00A +0x00  cs_micahbell_ms1_coat_000   (streaming table says 00A: match)
+0C57:26E +0x00  cs_micahbell_ms1_hair_001   (match)
+0C57:36C +0x00  cs_micahbell_ms1_hair_002   (match)
+0C57:417 +0x00  cs_micahbell_ms1_hair_000   (match)
+```
+
+Four for four. The same indices arrived at twice by wholly separate routes -- the
+streaming table on one side, a scan of the archive's own entry table on the other
+-- and the name hash sits at entry `+0x00`.
+
+And the base archive still has all four:
+
+```
+0AC5:001  cs_micahbell_ms1_coat_000
+0AC5:09C  cs_micahbell_ms1_hair_001
+0AC5:0D6  cs_micahbell_ms1_hair_002
+0AC5:0F4  cs_micahbell_ms1_hair_000
+```
+
+Those are the numbers the rebind has been missing since ClothStore turned out to
+have no blocks to read them from.
+
+### One loose end, handled rather than hidden
+
+`cs_micahbell_ms1_hair_001` matches **two** consecutive entries in both archives:
+`26E`/`26F` and `09C`/`09D`. RPF8 hashing a name without its extension would
+explain that -- two files, one name, two entries. In the patch archive the
+streaming table picked the first of the pair, so the first is what the base
+archive's rebind targets too.
+
+That is an analogy, not a measurement, and it is the only step in this chain that
+is. The probe now logs all 24 bytes of every hit so the pair can be told apart if
+the wrong one ever turns out to have been picked.
+
+### The fix
+
+Four explicit rebinds, each refusing unless the slot still reads archive `0C57`,
+is unloaded, unreferenced and not free, and each read back after writing:
+
+```
+cs_micahbell_ms1_coat_000   0C57:00A -> 0AC5:001
+cs_micahbell_ms1_hair_000   0C57:417 -> 0AC5:0F4
+cs_micahbell_ms1_hair_001   0C57:26E -> 0AC5:09C
+cs_micahbell_ms1_hair_002   0C57:36C -> 0AC5:0D6
+```
+
+The refusal on `from_image` matters beyond this session: if a later patch moves
+the override into a different pack, this stops instead of writing a stale answer
+over a newer one.
