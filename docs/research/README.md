@@ -1602,7 +1602,7 @@ were never anything but substrings of those two paths. The window has been
 widened to 256 KB so that the negative cannot be confused with looking in too
 small a place.
 
-### And the bug is an overlap, not a stray word
+### Corrected: the overlap is the symptom, not the defect
 
 rschi, having now seen it with a running timer and with a static one: what is
 wrong is that the message *overlaps* the timer, in both cases.
@@ -1612,11 +1612,33 @@ That reframes the diff. The update wraps `TXT_Timer` and `TXT_Message` in a new
 with `CONTENT_MODE_AUTO`, and gives the wrapper no stacking direction. Two
 centred children in a container with no direction occupy the same place.
 
-If that reading is right, the defect is the missing layout on the wrapper and not
-the placeholder text at all -- and blanking the text would have hidden the
-symptom while leaving the cause. Which is a second reason to be glad the string
-turned out not to be there.
+I first read that as a layout defect: two centred children in a container with
+no stacking direction. rschi disagreed, and is right. The message should not be
+drawn at all when there is no message, and the overlap is what follows from its
+being drawn. The file agrees: the root panel binds `Visible` to `isVisible`, and
+`TXT_Message` has no `Visible` binding of its own -- so the node stays visible,
+and when its `RawText` binding yields nothing the design-time value is what
+remains on screen.
 
-What it would take now is the parsed widget structure and the field that holds a
-container's direction, which is a considerably bigger piece of reverse
-engineering than anything the sack needed.
+So the target is unchanged after all: stop that text existing. What changed is
+only that the literal is not sitting in memory as characters.
+
+### Asking the same question of hashes
+
+Not being there as text does not mean gone -- it means the literal became
+something else while the resource was built, and in RAGE that is nearly always a
+joaat. So the probe now searches for the numbers as well:
+
+```
+joaat("Message")            = 0x8A478F77
+joaat("12:34")              = 0xBB773F46
+joaat("TXT_Message")        = 0x534ED9AA
+joaat("HUD_SCORE")          = 0x55DEA6BA
+joaat("timerMessageString") = 0xEFCACA32
+```
+
+The last one is the control that decides whether the search has the right shape.
+`timerMessageString` is demonstrably in the asset as text; if hashes are stored
+at all, its hash should be somewhere too. If even that is absent, then hashes are
+not what the literals became and the next guess should be an index into a table
+rather than a value.

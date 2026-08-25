@@ -100,6 +100,10 @@ const char* const kMetaNeedles[] = {
     "12:34",        // the control: the timer's own placeholder beside it
     "TXT_Message",  // the widget name, to tell the two kinds of hit apart
     "HUD_SCORE",    // a style name, to show what else survives as text
+
+    // Present as text, so its hash is the control for the hash search: if even
+    // this one is absent as a number, hashes are not what the literals became.
+    "timerMessageString",
     nullptr,
 };
 
@@ -275,6 +279,51 @@ void search_for(std::uintptr_t base, const char* needle) {
     }
 }
 
+// The same question asked of hashes instead of text.
+//
+// The literals are not in the asset as characters, which does not mean they are
+// gone -- it means they became something else while the resource was built, and
+// in RAGE that is nearly always a joaat. `timerMessageString` is the control:
+// it is present as text, so if hashes are stored at all its hash should turn up
+// too, and if it does not then this whole search is looking for the wrong shape.
+void search_hash(std::uintptr_t base, const char* text) {
+    constexpr std::size_t kWindow = 256 * 1024;
+    constexpr std::size_t kStep = 4096;
+    const std::uint32_t wanted = assetstore::joaat(text);
+    int found = 0;
+    for (std::size_t offset = 0; offset + kStep <= kWindow && found < 6; offset += kStep) {
+        std::uint8_t page[kStep]{};
+        if (!copy_guarded(base + offset, page, kStep)) {
+            break;
+        }
+        for (std::size_t i = 0; i + 4 <= kStep; ++i) {
+            std::uint32_t value = 0;
+            std::memcpy(&value, page + i, sizeof(value));
+            if (value != wanted) {
+                continue;
+            }
+            const std::size_t from = i >= 32 ? i - 32 : 0;
+            const std::size_t count = i + 48 < kStep ? i + 48 - from : kStep - from;
+            std::string context;
+            context.reserve(count);
+            for (std::size_t k = 0; k < count; ++k) {
+                const std::uint8_t c = page[from + k];
+                context.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
+            }
+            logger::info("asset:   joaat(\"{}\") = 0x{:08X} at asset+0x{:X}{}", text, wanted,
+                         offset + i, (i % 4) == 0 ? "" : " (unaligned)");
+            logger::info("asset:     -32 .. +48  {}", context);
+            logger::info("asset:     bytes       {}", hex(page + from, count > 48 ? 48 : count));
+            if (++found >= 6) {
+                break;
+            }
+        }
+    }
+    if (found == 0) {
+        logger::info("asset:   joaat(\"{}\") = 0x{:08X} is not in the first 256 KB", text, wanted);
+    }
+}
+
 void inspect_asset(const Store& store, std::uintptr_t table, const char* name, std::int32_t slot,
                    const char* const* needles) {
     std::uint8_t bytes[32]{};
@@ -300,6 +349,9 @@ void inspect_asset(const Store& store, std::uintptr_t table, const char* name, s
     const auto base = reinterpret_cast<std::uintptr_t>(asset);
     for (const char* const* cursor = needles; *cursor != nullptr; ++cursor) {
         search_for(base, *cursor);
+    }
+    for (const char* const* cursor = needles; *cursor != nullptr; ++cursor) {
+        search_hash(base, *cursor);
     }
 }
 
