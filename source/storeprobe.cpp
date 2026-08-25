@@ -256,6 +256,21 @@ void inspect_asset(const Store& store, std::uintptr_t table, const char* name,
             }
             logger::info("asset:   \"{}\" ({}) at asset+0x{:X}  ->  0x{:016X}", needle,
                          wide ? "utf-16" : "ascii", offset + i, base + offset + i);
+
+            // Which of several hits is the one to change is decided by what
+            // surrounds it. `TXT_Message` is the widget's own name and carries
+            // the binding; blanking that would break the thing being fixed.
+            // Only a standalone, null-terminated literal is a candidate.
+            const std::size_t from = i >= 48 ? i - 48 : 0;
+            const std::size_t count = i + 64 < kStep ? i + 64 - from : kStep - from;
+            std::string text;
+            text.reserve(count);
+            for (std::size_t k = 0; k < count; ++k) {
+                const std::uint8_t c = page[from + k];
+                text.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
+            }
+            logger::info("asset:     -48 .. +64  {}", text);
+            logger::info("asset:     bytes       {}", hex(page + from, count > 48 ? 48 : count));
             if (++found >= 8) {
                 break;
             }

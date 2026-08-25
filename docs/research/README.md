@@ -1438,3 +1438,60 @@ way.
 One line in that run meant nothing and should not have been printed: the sack
 clip was searched for the string "Message" and duly did not contain it. The
 needle now belongs to the store that has a reason to want it.
+
+### Watched, and caught: the placeholder is in the loaded asset
+
+```
+20:02:23  slot 423 -- pointer 0x273570D5670, 1 reference(s), state 1
+          "Message" (ascii) at asset+0x1E87
+          "Message" (ascii) at asset+0x2287
+          "Message" (ascii) at asset+0x24A5
+```
+
+The widget template loads when a timer appears and not before, which is why three
+fixed samples never saw it. The literal survives into the loaded asset, in ASCII,
+three times over.
+
+Three, not one, and that matters: one of them is almost certainly `TXT_Message`,
+the widget's own name, which the binding attaches to. Blanking that would break
+the thing being fixed. The probe now prints 48 bytes either side of each hit as
+text and hex, which is what tells a standalone null-terminated literal apart from
+a name.
+
+## ClothStore does not register in blocks, and the rebind cannot reach it
+
+All four files from Nexus mod 1689 are registered, under the filename without its
+extension, the same convention MetaDataStore uses:
+
+```
+cs_micahbell_ms1_coat_000 -> slot 38     cs_micahbell_ms1_hair_001 -> slot 67
+cs_micahbell_ms1_hair_000 -> slot 87     cs_micahbell_ms1_hair_002 -> slot 77
+```
+
+But the store's shape is nothing like ClipStore's:
+
+```
+ClipStore    27499 entries   850 archives   85% consecutive pairs   4234 runs
+ClothStore     467 entries    25 archives    5% consecutive pairs    445 runs
+```
+
+445 runs across 467 entries is no blocks at all. Archives are interleaved, each
+one's file index still ascending with the slot number (19 of 25 strictly, and 811
+of 850 in ClipStore), so registration walks each archive in order -- but here the
+walks are shuffled together instead of laid down one after another.
+
+**So the block-gap rule is invalid in this store, and the "3 of 467 overridden"
+it reported is noise.** With no runs, a rule that looks for a break in a run
+fires on nothing meaningful. The figure should not have been printed for a store
+whose shape had not been checked, and the checking is one line of arithmetic.
+
+Micah's cloth is therefore a third shape. Not a file overridden inside a block,
+not a whole archive substituted -- a store where nothing records what the losing
+binding was.
+
+**What could still reach it is the shipped mechanism, not the new one.** `cs_`
+marks a cutscene asset, and cutscene archives arrive through DLC packs with
+`content.xml` entries -- which is exactly the sack's situation and exactly what
+`datafiles.cpp` already rewrites. Finding the archive is the work: `deviceprobe`
+logs every path the resolver sees, so the question is whether one of them carries
+these four files and has a `platform:/` twin.
