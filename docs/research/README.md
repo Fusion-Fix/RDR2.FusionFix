@@ -2184,3 +2184,48 @@ rare string beside it. The five constants are input hints and carry
 `fwuiInputMessage` within the next 64 bytes; what does not, while the countdown
 widget is resident, is the copy being drawn. Every hit is logged either way, with
 its context and which of the two it was judged to be.
+
+### Every shape of the string, overwritten, and nothing changed
+
+The last run got the timing right and the coverage wrong, and it still says
+something. With a countdown on screen, three placeholders were found and written:
+
+```
+0x…3F3D8841  (ascii)   .Font....$title.........Message....rage__LayoutParam…   the template
+0x…ECEDFD9C  (ascii)   v.... ..v.....8.........Message.v...............v...   a live copy
+0x…ED5C1B90  (utf-16)  .uJ.v.......v...p.\.v...M.e.s.s.a.g.e...............   a wide copy
+```
+
+All three became `ZZZZZZZ`. The screen kept saying MESSAGE.
+
+And `MESSAGE` in capitals is not in the process at all, in either width -- so the
+uppercasing happens when the text is drawn, not when the widget is built. That
+was worth checking: it had been assumed rather than tested, and the assumption
+happened to be right for once.
+
+**So the drawn text is not read from a string at draw time.** Template, narrow
+copy and wide copy are all live in memory, all say something else now, and the
+widget does not care. What it draws was fixed earlier -- laid out into glyphs, or
+cached in some form that no longer resembles the characters.
+
+### What would be needed, and what this cost
+
+The remaining move is the one named hours ago and avoided since: the parsed
+widget structure itself. What a `UIText` node is made of, which field holds its
+text, and what function sets it. That is real reverse engineering of a UI class,
+not a string search, and it is a different scale of work from anything the sack
+or Micah's cloth needed.
+
+One honest note on this evening's method. Seven runs went into this, and four of
+them established nothing because the write and the observation never lined up --
+too late, too early, the pass timing out, the session ending first. The one that
+finally lined up took two minutes of standing still with a countdown on screen.
+An experiment that needs a four-minute scan to catch a moment is the wrong
+experiment, and noticing that earlier would have been worth more than any of the
+four ideas about where the string might be.
+
+The scan is also still only covering half the address space: four needles made a
+pass four times slower, and it now stops at its budget with 4 GB of about eight
+searched. One `memchr` for the common first byte, then checking all four
+candidates at each hit, would restore full coverage at the old speed. Worth
+doing before this is ever picked up again, and not worth another run tonight.
