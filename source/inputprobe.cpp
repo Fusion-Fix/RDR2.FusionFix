@@ -63,19 +63,52 @@ void describe(const char* what, int id, HOOKPROC proc, DWORD thread, HHOOK resul
                  module_of(proc), thread, result != nullptr ? "installed" : "failed");
 }
 
+// The one hook worth refusing.
+//
+// The log settled it: RDR2.exe installs WH_KEYBOARD_LL with thread 0 -- global,
+// every process on the machine -- at startup, and never removes it. The
+// community workaround of running the benchmark does not unhook anything, which
+// is why it did not help here.
+//
+// A global low-level keyboard hook is answered synchronously by the installing
+// process. A backgrounded game is throttled by design, so every keystroke
+// everywhere waits on it. Declining to install it is the whole fix, if nothing
+// depends on it -- which is what this build is for.
+//
+// A handle is still returned, and a non-null one, because a caller that checks
+// for failure should see success. Whatever it later passes to
+// UnhookWindowsHookEx simply fails, which is harmless.
+constexpr int kRefusedHook = WH_KEYBOARD_LL;
+std::atomic<bool> g_refuse{true};
+HHOOK g_pretend = reinterpret_cast<HHOOK>(static_cast<std::uintptr_t>(0xF05105));
+
 HHOOK WINAPI set_a_detour(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread) {
+    if (g_refuse.load(std::memory_order_relaxed) && id == kRefusedHook && thread == 0) {
+        logger::info("input: refused a global {} from {} -- returning a handle anyway",
+                     hook_name(id), module_of(proc));
+        return g_pretend;
+    }
     const HHOOK result = g_set_a(id, proc, instance, thread);
     describe("SetWindowsHookExA", id, proc, thread, result);
     return result;
 }
 
 HHOOK WINAPI set_w_detour(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread) {
+    if (g_refuse.load(std::memory_order_relaxed) && id == kRefusedHook && thread == 0) {
+        logger::info("input: refused a global {} from {} -- returning a handle anyway",
+                     hook_name(id), module_of(proc));
+        return g_pretend;
+    }
     const HHOOK result = g_set_w(id, proc, instance, thread);
     describe("SetWindowsHookExW", id, proc, thread, result);
     return result;
 }
 
 BOOL WINAPI unhook_detour(HHOOK hook) {
+    if (hook == g_pretend) {
+        logger::info("input: the game unhooked the one we never installed");
+        return TRUE;
+    }
     const BOOL result = g_unhook(hook);
     logger::info("input: UnhookWindowsHookEx 0x{:016X} -> {}",
                  reinterpret_cast<std::uintptr_t>(hook), result != 0 ? "ok" : "failed");
@@ -116,7 +149,8 @@ void init() {
         MH_EnableHook(unhook) == MH_OK) {
         ++installed;
     }
-    logger::info("input: watching {} of 3 hook APIs", installed);
+    logger::info("input: watching {} of 3 hook APIs, global {} will be refused",
+                 installed, hook_name(kRefusedHook));
 #endif
 }
 
