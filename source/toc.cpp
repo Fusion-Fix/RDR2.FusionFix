@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -117,6 +118,107 @@ bool contains(const char* haystack, const char* needle) {
     return std::strstr(haystack, needle) != nullptr;
 }
 
+// The entry table, read rather than called.
+//
+// +0x368 decompiles to four instructions and gives the whole layout away:
+//
+//     rax = this[0x78]                  the table
+//     i   = handle & 0xFFFF             the entry index
+//     rcx = rax + (i + 12) * 24         so entries are 24 bytes, from +0x110
+//     *out = *(void **)(rcx)            a pointer at entry+0x10
+//
+// +0x290 reads a u32 at entry+0x00 and +0x298 a u64 at entry+0x08, which agrees.
+// +0x318 and +0x2A0 are base-class stubs that name nothing, which is why the
+// first attempt got 1257 empty buffers.
+//
+// And names are not there to be had in any case: RPF8 keeps hashes, not strings,
+// which is why OpenIV shows hashes for these archives. That turns out not to
+// matter -- an asset store is keyed by joaat too, and the four hashes wanted here
+// were logged the first time ClothStore was read.
+constexpr std::size_t kTableField = 0x78;
+constexpr std::size_t kEntryBase = 0x110;
+constexpr std::size_t kEntryStride = 24;
+
+struct Hunted {
+    const char* name;
+    std::uint32_t hash;
+    std::int32_t expected_in_0C57;  // -1 when unknown
+};
+
+constexpr Hunted kHunted[] = {
+    {"cs_micahbell_ms1_coat_000", 0x016D243F, 0x00A},
+    {"cs_micahbell_ms1_hair_000", 0xD713EBC7, 0x417},
+    {"cs_micahbell_ms1_hair_001", 0x8505479B, 0x26E},
+    {"cs_micahbell_ms1_hair_002", 0xB79EACDD, 0x36C},
+};
+
+bool read_bytes(std::uintptr_t from, std::uint8_t* to, std::size_t count) {
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), count);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void scan_entries(std::uint32_t image, std::uintptr_t object, std::uint32_t count) {
+    std::uintptr_t table = 0;
+    if (!assetstore::read_pointer(object + kTableField, &table) || table == 0) {
+        logger::info("toc: {:04X} -- no entry table at +0x{:X}", image, kTableField);
+        return;
+    }
+    logger::info("toc: {:04X} entry table at 0x{:016X}, {} entries of {} bytes", image, table,
+                 count, kEntryStride);
+
+    // The first entries in full, so the shape of one is on record whatever the
+    // hunt turns up.
+    for (std::uint32_t i = 0; i < 4 && i < count; ++i) {
+        std::uint8_t bytes[kEntryStride]{};
+        if (read_bytes(table + kEntryBase + static_cast<std::size_t>(i) * kEntryStride, bytes,
+                       sizeof(bytes))) {
+            std::string hex;
+            for (std::uint8_t b : bytes) {
+                char pair[4]{};
+                std::snprintf(pair, sizeof(pair), "%02X", b);
+                hex += pair;
+            }
+            logger::info("toc:   entry {:03X}  {}", i, hex);
+        }
+    }
+
+    // Every u32 of every entry, against every hash wanted. Which word holds the
+    // name hash is not known, so the offset it is found at is part of the answer.
+    std::uint32_t hits = 0;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint8_t bytes[kEntryStride]{};
+        if (!read_bytes(table + kEntryBase + static_cast<std::size_t>(i) * kEntryStride, bytes,
+                        sizeof(bytes))) {
+            logger::info("toc: {:04X} -- entry {:03X} could not be read, stopping", image, i);
+            return;
+        }
+        for (std::size_t offset = 0; offset + 4 <= kEntryStride; offset += 4) {
+            std::uint32_t value = 0;
+            std::memcpy(&value, bytes + offset, sizeof(value));
+            for (const Hunted& want : kHunted) {
+                if (value != want.hash) {
+                    continue;
+                }
+                ++hits;
+                if (image == 0x0C57 && want.expected_in_0C57 >= 0) {
+                    logger::info("toc:   {:04X}:{:03X} +0x{:02X}  {}   (streaming table says"
+                                 " {:03X}: {})",
+                                 image, i, offset, want.name, want.expected_in_0C57,
+                                 static_cast<std::int32_t>(i) == want.expected_in_0C57 ? "match"
+                                                                                       : "MISMATCH");
+                } else {
+                    logger::info("toc:   {:04X}:{:03X} +0x{:02X}  {}", image, i, offset, want.name);
+                }
+            }
+        }
+    }
+    logger::info("toc: {:04X} scanned {} entries, {} hash hit(s)", image, count, hits);
+}
+
 void enumerate(std::uintptr_t module_base, std::uintptr_t array, const Subject& subject) {
     std::uintptr_t object = 0;
     if (!assetstore::read_pointer(array + static_cast<std::uintptr_t>(subject.image) * 8,
@@ -181,50 +283,7 @@ void enumerate(std::uintptr_t module_base, std::uintptr_t array, const Subject& 
     logger::info("toc: {:04X} confirms its id and reports {} entries -- {}", subject.image, count,
                  subject.why);
 
-    // Not the whole archive any more.
-    //
-    // 1257 calls to +0x2A0 wrote nothing and faulted never, so that slot is not
-    // the name formatter -- re-reading its call site, the caller returns a
-    // separate out-parameter built by +0x368, and +0x2A0 only fills a scratch
-    // buffer along the way. Until the right slot is known from its decompiled
-    // body rather than from its call site, this tries eight entries, not
-    // thousands.
-    constexpr std::uint32_t kTrial = 8;
-    char buffer[0x100]{};
-    std::uint32_t named = 0;
-    std::uint32_t faults = 0;
-    const std::uint32_t limit = count < kTrial ? count : kTrial;
-    for (std::uint32_t i = 0; i < limit; ++i) {
-        const std::uint32_t handle = (subject.image << 16) | i;
-        if (!call_name(name_fn, reinterpret_cast<void*>(object), handle, buffer)) {
-            if (++faults > 8) {
-                logger::info("toc: {:04X} -- too many faults, stopping at entry {}", subject.image,
-                             i);
-                return;
-            }
-            continue;
-        }
-        if (buffer[0] == 0) {
-            continue;
-        }
-        ++named;
-
-        logger::info("toc:   {:04X}:{:03X}  {}", subject.image, i, buffer);
-        for (const Wanted& want : kWanted) {
-            if (want.image != subject.image || !contains(buffer, want.name)) {
-                continue;
-            }
-            if (want.expected >= 0) {
-                logger::info("toc:   {:04X}:{:03X}  {}   (expected {:03X}: {})", subject.image, i,
-                             buffer, want.expected,
-                             static_cast<std::int32_t>(i) == want.expected ? "match" : "MISMATCH");
-            } else {
-                logger::info("toc:   {:04X}:{:03X}  {}", subject.image, i, buffer);
-            }
-        }
-    }
-    logger::info("toc: {:04X} done -- {} of {} tried entries named, {} fault(s)", subject.image,
-                 named, limit, faults);
+    scan_entries(subject.image, object, count);
 }
 
 DWORD WINAPI run(LPVOID parameter) {

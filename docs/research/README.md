@@ -1901,3 +1901,52 @@ Both are answered by one cheap thing, which the probe now does: log the vtable's
 address and the three slots' addresses, so the functions can be decompiled from
 their bodies instead of inferred from their callers. The name loop drops from
 `count` calls to eight while that is unknown.
+
+## The archive's entry table, read out of four instructions
+
+Logging the vtable was the right move: both archives share `+0x3613AB0`, and this
+time `0AC5` reported 291 entries rather than 0 -- last run it simply had not
+finished mounting.
+
+`+0x2A0` turned out to be a base-class stub. It clears the buffer and then looks
+for a slash in it, ignoring the handle entirely, which is exactly why 1257 calls
+wrote nothing. `+0x318` is another stub that zeroes an out-structure. Neither
+names anything.
+
+`+0x368` does, and it is four instructions:
+
+```asm
+mov   rax, [rcx+0x78]      ; the entry table
+movzx r8d, r8w             ; i = handle & 0xFFFF
+add   r8, 0x0C
+lea   rcx, [r8+r8*2]       ; *3
+mov   rcx, [rax+rcx*8]     ; table + i*24 + 0x120
+mov   [rdx], rcx
+```
+
+So **entries are 24 bytes and begin at `table + 0x110`**, where `table` is the
+packfile's `+0x78`. `+0x290` reads a `u32` at entry `+0x00` and `+0x298` a `u64`
+at entry `+0x08`, which agrees exactly.
+
+### Which makes the engine call unnecessary after all
+
+RPF8 keeps hashes rather than names -- it is why OpenIV shows hashes for these
+archives, noted here long ago and not connected to this until now. There are no
+strings to enumerate.
+
+That turns out not to matter. An asset store is keyed by joaat as well, and the
+four hashes wanted were logged the first time ClothStore was read:
+
+```
+cs_micahbell_ms1_coat_000  0x016D243F     cs_micahbell_ms1_hair_001  0x8505479B
+cs_micahbell_ms1_hair_000  0xD713EBC7     cs_micahbell_ms1_hair_002  0xB79EACDD
+```
+
+So the entry index can be found by scanning the table for a number -- **a plain
+memory read, no call into the engine at all.** The probe now walks every `u32` of
+every entry, because which word of the 24 holds the name hash is not yet known
+and the offset it turns up at is part of the answer.
+
+And it checks itself: those same four names sit in `0C57` at indices already read
+from the streaming table, `00A`, `26E`, `36C` and `417`. Finding them there by
+hash confirms the layout before any weight is put on what `0AC5` says.
