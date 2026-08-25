@@ -1296,3 +1296,68 @@ The probe is now store-generic and dumps both maps. What it asks MetaDataStore i
 whether the countdown widget is registered there at all, under any of eight
 spellings of `core/countdown_timer.ymt`. If one hits, the timer bug stops being
 out of reach.
+
+## The timer widget is in the store, and cannot be rebound
+
+Run of 2026-08-25, both stores read:
+
+```
+store [clip on load]: 27499 entries, 1092 overridden by a later archive
+store [meta on load]: 43436 entries,   42 overridden by a later archive
+store: "core/countdown_timer" -> hash 0x16A0C629, slot 423, flag 0x02
+```
+
+**It is registered**, on the third spelling tried. So a metadata asset is named
+by its path inside the archive, without the extension: `core/countdown_timer`,
+not `countdown_timer` and not `core/countdown_timer.ymt`. That is a reusable
+fact -- it is how every one of these 43,436 names is built.
+
+And the block says the rebind cannot touch it:
+
+```
+slot   422   0047:026
+slot   423   0047:027     <- core/countdown_timer, in sequence
+slot   424   0047:028
+```
+
+Forty-eight neighbours, not one break. Archive `0047` owns the slot outright.
+
+### Why, in one number
+
+```
+archive 0047:  457 entries, slots 384..840
+```
+
+457 is exactly the file count of `update_4.rpf`'s `widgets.rpf`, measured back on
+2026-08-23 against the base game's 401. So `0047` **is** the update copy, it
+registered its whole widget set as one contiguous block, and the base game's 401
+files never received a slot at all.
+
+That is the structural difference between the two cases, and it is now measured
+rather than assumed:
+
+| | sack animation | timer widget |
+|---|---|---|
+| what happened | one file overridden inside a block | the whole archive substituted |
+| the loser | still holds its own slots | never registered |
+| what a rebind has to aim at | `083D:0DC`, stated by the neighbours | nothing exists to aim at |
+
+**So the hope recorded two entries ago is wrong.** An asset store not caring how
+a file arrived is true, and useless here: the base copy is not in the store to be
+pointed back at. Its file index does not exist in this address space.
+
+What would still work is not a store trick. The base `widgets.rpf` would have to
+be mounted as well, so its files receive slots of their own -- and then a rebind
+could aim slot 423 at one of them. Mounting an extra archive is what a mod loader
+does, and this project has ruled out competing with LML on purpose.
+
+### A note on the override counts
+
+The plugin reports 1092 overrides in ClipStore where an offline pass over the
+same dump reported 1389. The plugin's rule is the stricter one: it requires the
+two neighbours to bracket exactly one missing index, where the offline script
+only required them to share an archive. The 1092 is the number to trust.
+
+The earlier A/B result is unaffected -- 1388 against 1389 came from one script
+run over both dumps, so the difference of exactly one stands whatever the
+absolute figure.
