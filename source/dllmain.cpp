@@ -20,6 +20,7 @@
 #include "hitch.h"
 #include "memwatch.h"
 #include "parseprobe.h"
+#include "storeprobe.h"
 #include "tocprobe.h"
 #include "config.h"
 #include "dump.h"
@@ -574,6 +575,7 @@ DWORD WINAPI worker(LPVOID) {
     if (kProbesWhileDumping) {
         parseprobe::init(module.base);
         deviceprobe::init(module.base);
+        storeprobe::init(module.base);
     }
 
     // Both compile to nothing without --with-research-tools. They are scaffolding
