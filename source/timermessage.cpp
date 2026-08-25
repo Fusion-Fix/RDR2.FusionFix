@@ -56,9 +56,30 @@ bool copy_guarded(std::uintptr_t from, std::uint8_t* to, std::size_t count) {
     }
 }
 
-bool blank_guarded(std::uintptr_t at) {
+// What to write over the placeholder.
+//
+// Emptying it is the fix. Emptying it is also a bad experiment: "the word is
+// gone" and "the word was never drawn from here" and "we were too late" all look
+// the same on screen, and the first run managed to be ambiguous in exactly that
+// way -- it wrote nine seconds after the countdown was already up.
+//
+// A research build therefore writes seven Zs instead. Same length, same
+// terminator, and the outcome is no longer a matter of interpretation: ZZZZZZZ
+// on screen proves this block is what gets drawn, and Message still on screen
+// proves it is not.
+#ifdef RDR2FF_PROBES
+constexpr const char* kReplacement = "ZZZZZZZ";
+#else
+constexpr const char* kReplacement = "";
+#endif
+
+bool write_guarded(std::uintptr_t at, const char* text) {
     __try {
-        *reinterpret_cast<char*>(at) = 0;
+        std::size_t i = 0;
+        for (; text[i] != 0; ++i) {
+            reinterpret_cast<char*>(at)[i] = text[i];
+        }
+        reinterpret_cast<char*>(at)[i] = 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -79,8 +100,8 @@ bool standalone_at(const std::vector<std::uint8_t>& block, std::size_t offset, c
 // The page is private and already writable in every observation so far, but a
 // resource block can be mapped read-only, and failing that quietly would look
 // exactly like the fix not working.
-bool make_writable(std::uintptr_t at, DWORD* previous) {
-    return VirtualProtect(reinterpret_cast<LPVOID>(at), 1, PAGE_READWRITE, previous) != 0;
+bool make_writable(std::uintptr_t at, std::size_t span, DWORD* previous) {
+    return VirtualProtect(reinterpret_cast<LPVOID>(at), span, PAGE_READWRITE, previous) != 0;
 }
 
 std::size_t apply(bool write, std::size_t* candidates_out) {
@@ -153,24 +174,27 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
             }
 
             DWORD previous = 0;
-            const bool protected_ok = make_writable(base + found, &previous);
-            if (!blank_guarded(base + found)) {
+            const std::size_t span = std::strlen(kPlaceholder) + 1;
+            const bool protected_ok = make_writable(base + found, span, &previous);
+            if (!write_guarded(base + found, kReplacement)) {
                 logger::info("timer: writing failed at 0x{:016X}", base + found);
                 continue;
             }
             if (protected_ok) {
                 DWORD ignored = 0;
-                VirtualProtect(reinterpret_cast<LPVOID>(base + found), 1, previous, &ignored);
+                VirtualProtect(reinterpret_cast<LPVOID>(base + found), span, previous, &ignored);
             }
 
-            char check[8]{};
-            if (!copy_guarded(base + found, reinterpret_cast<std::uint8_t*>(check), sizeof(check)) ||
-                check[0] != 0) {
+            char check[16]{};
+            if (!copy_guarded(base + found, reinterpret_cast<std::uint8_t*>(check),
+                              sizeof(check) - 1) ||
+                std::strcmp(check, kReplacement) != 0) {
                 logger::info("timer: the write at 0x{:016X} did not take", base + found);
                 continue;
             }
             ++blanked;
-            logger::info("timer: placeholder at 0x{:016X} blanked", base + found);
+            logger::info("timer: placeholder at 0x{:016X} is now \"{}\"", base + found,
+                         kReplacement);
         }
     }
 

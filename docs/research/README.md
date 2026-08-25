@@ -2076,3 +2076,40 @@ The write is one byte, restores page protection afterwards, and reads back befor
 it is believed. It stays behind `RDR2FF_PROBES`: the search is bounded and the
 write is minimal, but nobody has yet watched it change anything on screen, and a
 fix nobody has seen work is not a fix.
+
+### The first write, and why its result said nothing
+
+```
+21:51:24   the countdown appears, slot 423 goes resident
+21:51:33   timer: placeholder blanked
+21:51:40   the session ends
+```
+
+Exactly one candidate, 256 bytes in front of the binding, written and read back.
+And the word was still on screen -- which establishes nothing at all, because the
+widget was already drawn nine seconds before the write and the session ended
+seven seconds after it.
+
+Three explanations fit that observation equally well: the write was too late for
+this instance, the block is a parse-time copy nothing draws from, or the fix
+works and nobody looked afterwards. An experiment whose failure and success look
+identical is not an experiment.
+
+### Writing something visible instead
+
+A research build now writes `ZZZZZZZ` over the placeholder rather than emptying
+it. Same seven characters, same terminator, and the outcome stops being a matter
+of interpretation:
+
+- `ZZZZZZZ` on screen -- this block is what gets drawn, the lever is right, and
+  emptying it is the fix
+- `Message` still on screen -- the block is a leftover and this whole direction
+  is closed, not merely unlucky
+
+Emptying it stays what a shipping build would do. It is simply the worse thing to
+test with, and the first run demonstrated that by producing an ambiguous negative
+where a marker would have produced an answer.
+
+The sweep also moved from a minute to fifteen seconds and now keeps looking every
+thirty rather than stopping at the first success, since whether that block is a
+surviving template or something re-parsed per use is still unknown.
