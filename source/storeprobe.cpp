@@ -227,7 +227,10 @@ void report_block(const Store& store, std::uintptr_t table, const char* name, st
 // inside `timerMessageString` is a binding path and means nothing, while a
 // null-terminated literal on its own is the placeholder a fix would blank.
 void search_for(std::uintptr_t base, const char* needle) {
-    constexpr std::size_t kWindow = 64 * 1024;
+    // 64 KB found the binding paths and none of the three controls. Widened so
+    // that "the literals are not stored as text" cannot be confused with "the
+    // window was too small" -- the cheapest way to make a negative robust.
+    constexpr std::size_t kWindow = 256 * 1024;
     constexpr std::size_t kStep = 4096;
     const std::size_t length = std::strlen(needle);
     int found = 0;
@@ -268,7 +271,7 @@ void search_for(std::uintptr_t base, const char* needle) {
         }
     }
     if (found == 0) {
-        logger::info("asset:   \"{}\" is not in the first 64 KB", needle);
+        logger::info("asset:   \"{}\" is not in the first {} KB", needle, kWindow / 1024);
     }
 }
 

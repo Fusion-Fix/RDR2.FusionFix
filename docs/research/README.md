@@ -1579,3 +1579,44 @@ points at a printable, null-terminated string. `0x0047` is the anchor that pins
 whichever offset holds the name, and the other seven are the ones two open
 questions depend on -- `0x0C57` for Micah's cloth, `0x083D` and `0x0E47` for the
 sack, whose identities are already proven and therefore check the method.
+
+### Controlled: the literals are not in the loaded asset
+
+```
+"12:34"       is not in the first 64 KB
+"HUD_SCORE"   is not in the first 64 KB
+"TXT_Message" is not in the first 64 KB
+"Message"     three hits, every one inside a word
+```
+
+`12:34` is the timer's own `RawText` placeholder, sitting in the same file beside
+the message's. Its absence, together with a style name and the widget's own name,
+says that **`RawText` literals do not survive parsing as plain text**. What does
+survive is the binding paths -- `timerMessageString`, `isTimerMessageLow` -- which
+makes sense: those are runtime lookup keys, while literals, style names and
+widget names can all be resolved to hashes or indices while the resource is
+built.
+
+So the byte-sized fix does not exist in this form, and the three "Message" hits
+were never anything but substrings of those two paths. The window has been
+widened to 256 KB so that the negative cannot be confused with looking in too
+small a place.
+
+### And the bug is an overlap, not a stray word
+
+rschi, having now seen it with a running timer and with a static one: what is
+wrong is that the message *overlaps* the timer, in both cases.
+
+That reframes the diff. The update wraps `TXT_Timer` and `TXT_Message` in a new
+`PAN_TextfieldWrapper`, gives both children `HALIGN_CENTER` and `VALIGN_CENTER`
+with `CONTENT_MODE_AUTO`, and gives the wrapper no stacking direction. Two
+centred children in a container with no direction occupy the same place.
+
+If that reading is right, the defect is the missing layout on the wrapper and not
+the placeholder text at all -- and blanking the text would have hidden the
+symptom while leaving the cause. Which is a second reason to be glad the string
+turned out not to be there.
+
+What it would take now is the parsed widget structure and the field that holds a
+container's direction, which is a considerably bigger piece of reverse
+engineering than anything the sack needed.
