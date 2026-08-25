@@ -125,8 +125,14 @@ constexpr Explicit kExplicit[] = {
     {kClothStore, "cs_micahbell_ms1_hair_002", 0x0C57, 0x0AC5, 0x0D6, "Micah's hair"},
 };
 
+bool g_done[sizeof(kExplicit) / sizeof(kExplicit[0])]{};
+bool g_first_pass = true;
+
 void apply_explicit(std::uintptr_t module_base, std::uintptr_t table) {
     for (const Explicit& want : kExplicit) {
+        if (g_done[&want - kExplicit]) {
+            continue;
+        }
         assetstore::Store store{};
         if (!assetstore::read_store(module_base + want.store_rva, &store)) {
             continue;
@@ -153,7 +159,9 @@ void apply_explicit(std::uintptr_t module_base, std::uintptr_t table) {
             continue;
         }
         if ((stream[1] & assetstore::kStateMask) != 0) {
-            logger::info("rebind: \"{}\" is already loaded -- leaving it", want.name);
+            if (g_first_pass) {
+                logger::info("rebind: \"{}\" is loaded right now -- will try again", want.name);
+            }
             continue;
         }
 
@@ -165,7 +173,10 @@ void apply_explicit(std::uintptr_t module_base, std::uintptr_t table) {
         }
         if (*reinterpret_cast<const std::uint32_t*>(bytes + 8) != 0 ||
             *reinterpret_cast<void* const*>(bytes) != nullptr) {
-            logger::info("rebind: \"{}\" is referenced -- leaving it", want.name);
+            if (g_first_pass) {
+                logger::info("rebind: \"{}\" is referenced right now -- will try again",
+                             want.name);
+            }
             continue;
         }
 
@@ -180,11 +191,23 @@ void apply_explicit(std::uintptr_t module_base, std::uintptr_t table) {
             logger::info("rebind: \"{}\" did not take the write", want.name);
             continue;
         }
+        g_done[&want - kExplicit] = true;
         logger::info("rebind: \"{}\" slot {}, {:04X}:{:03X} -> {:04X}:{:03X}   ({})", want.name,
                      slot, now.image, now.index, wanted.image, wanted.index, want.why);
     }
 }
 
+// Ships. The neighbour-rule experiment below does not.
+//
+// Everything else this plugin does sets an input and lets the game act on it;
+// this writes into live engine state, which is why it was argued against for the
+// sack. That argument rested on there being a better way, and for Micah's cloth
+// there measurably is not: the archive has no base twin for a path rewrite to
+// aim at, and ClothStore registers in no blocks for the neighbour rule to read.
+// It is this or nothing.
+//
+// The write is bounded by the same refusals either way -- unloaded, unreferenced,
+// not free, and still bound to the archive it was measured against.
 void apply(std::uintptr_t module_base) {
     assetstore::Store store{};
     if (!assetstore::read_store(module_base + assetstore::kClipStore, &store)) {
@@ -199,6 +222,7 @@ void apply(std::uintptr_t module_base) {
 
     apply_explicit(module_base, table);
 
+#ifdef RDR2FF_PROBES
     for (const Target& entry : kTargets) {
         const std::uint32_t hash = assetstore::joaat(entry.dictionary);
         const std::int32_t slot = assetstore::find_slot(store, hash);
@@ -234,6 +258,7 @@ void apply(std::uintptr_t module_base) {
         logger::info("rebind:   slot {}, {:04X}:{:03X} -> {:04X}:{:03X}   ({})", slot, was.image,
                      was.index, wanted.image, wanted.index, entry.why);
     }
+#endif
 }
 
 DWORD WINAPI run(LPVOID parameter) {
@@ -252,19 +277,34 @@ DWORD WINAPI run(LPVOID parameter) {
         }
     }
 
-    // The map exists before the load has finished filling it in. Ten seconds is
-    // what the probe uses, and it has read a settled map every time.
+    // The map exists before the load has finished filling it in.
     Sleep(10 * 1000);
-    apply(module_base);
+
+    // Keep looking rather than trying once.
+    //
+    // A slot can only be rebound while nothing holds it, so a single attempt
+    // loses the whole session to bad timing -- load a save inside the cutscene
+    // that needs Micah's cloth and it is already resident. Checking every
+    // fifteen seconds costs a handful of reads and catches it the moment it is
+    // unloaded again, which is well before the next cutscene needs it.
+    for (int pass = 0; pass < 240; ++pass) {
+        apply(module_base);
+        g_first_pass = false;
+        bool remaining = false;
+        for (bool done : g_done) {
+            remaining = remaining || !done;
+        }
+        if (!remaining) {
+            return 0;
+        }
+        Sleep(15 * 1000);
+    }
     return 0;
 }
 
 }  // namespace
 
 void init(std::uintptr_t module_base) {
-#ifndef RDR2FF_PROBES
-    (void)module_base;
-#else
     const std::string version = mem::main_module_version();
     if (version != kKnownVersion) {
         logger::info("rebind: RDR2.exe is {} and these addresses are only known for {}"
@@ -276,9 +316,8 @@ void init(std::uintptr_t module_base) {
             CreateThread(nullptr, 0, run, reinterpret_cast<LPVOID>(module_base), 0, nullptr)) {
         CloseHandle(handle);
     }
-    logger::info("rebind: watching ClipStore, will put {} override(s) back once it fills",
-                 sizeof(kTargets) / sizeof(kTargets[0]));
-#endif
+    logger::info("rebind: watching for {} override(s) to put back", 
+                 sizeof(kExplicit) / sizeof(kExplicit[0]));
 }
 
 }  // namespace rebind
