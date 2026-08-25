@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,16 @@ const Subject kSubjects[] = {
 
 std::atomic<bool> g_redirects_active{true};
 bool g_dumped[sizeof(kSubjects) / sizeof(kSubjects[0])]{};
+
+// One page at a time, so an unmapped page ends the walk instead of the process.
+bool copy_guarded(std::uintptr_t from, std::uint8_t* to, std::size_t count) {
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), count);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 
 std::string hex(const std::uint8_t* bytes, std::size_t count) {
     static const char* kDigits = "0123456789ABCDEF";
@@ -158,6 +169,71 @@ void report_block(const Store& store, std::uintptr_t table, const char* name, st
                      binding.image, binding.index, breaks_run ? "   <-- out of run" : "");
         previous = binding;
         have_previous = true;
+    }
+}
+
+// Is a named asset loaded, and where does its data sit?
+//
+// A slot holds the pointer at +0x00 and a reference count at +0x08, and the
+// streaming table's second word says whether the streamer considers it resident.
+// All three have to agree before the pointer means anything.
+//
+// The window search is for one specific string. `core/countdown_timer` carries
+// a design-time placeholder, <RawText>Message</RawText>, which shows on screen
+// whenever the binding behind it is empty -- that is the whole of the timer bug.
+// Finding it in the loaded template is what would turn the fix into one byte.
+void inspect_asset(const Store& store, std::uintptr_t table, const char* name, std::int32_t slot) {
+    std::uint8_t bytes[32]{};
+    std::uint8_t flag = 0;
+    if (!assetstore::read_slot(store, slot, bytes, &flag)) {
+        return;
+    }
+    const auto* asset = *reinterpret_cast<void* const*>(bytes);
+    const auto references = *reinterpret_cast<const std::uint32_t*>(bytes + 8);
+    std::uint32_t stream[2]{};
+    const bool have =
+        table != 0 && assetstore::read_stream_entry(table, store.base_index + slot, stream);
+
+    logger::info("asset: \"{}\" slot {} -- pointer 0x{:016X}, {} reference(s), state {}", name,
+                 slot, reinterpret_cast<std::uintptr_t>(asset), references,
+                 have ? (stream[1] & assetstore::kStateMask) : 99);
+    if (asset == nullptr) {
+        return;
+    }
+
+    // Bounded, page by page, and every read guarded: this is a pointer into the
+    // game's heap and the size of what it points at is unknown.
+    constexpr std::size_t kWindow = 64 * 1024;
+    constexpr std::size_t kStep = 4096;
+    const auto base = reinterpret_cast<std::uintptr_t>(asset);
+    static const char kNeedle[] = "Message";
+    constexpr std::size_t kNeedleLength = sizeof(kNeedle) - 1;
+    int found = 0;
+    for (std::size_t offset = 0; offset + kStep <= kWindow && found < 8; offset += kStep) {
+        std::uint8_t page[kStep]{};
+        if (!copy_guarded(base + offset, page, kStep)) {
+            break;
+        }
+        for (std::size_t i = 0; i + kNeedleLength * 2 < kStep; ++i) {
+            bool ascii = true;
+            bool wide = true;
+            for (std::size_t k = 0; k < kNeedleLength; ++k) {
+                ascii = ascii && page[i + k] == static_cast<std::uint8_t>(kNeedle[k]);
+                wide = wide && page[i + k * 2] == static_cast<std::uint8_t>(kNeedle[k]) &&
+                       page[i + k * 2 + 1] == 0;
+            }
+            if (!ascii && !wide) {
+                continue;
+            }
+            logger::info("asset:   \"Message\" ({}) at asset+0x{:X}  ->  0x{:016X}",
+                         wide ? "utf-16" : "ascii", offset + i, base + offset + i);
+            if (++found >= 8) {
+                break;
+            }
+        }
+    }
+    if (found == 0) {
+        logger::info("asset:   \"Message\" is not in the first {} KB", kWindow / 1024);
     }
 }
 
@@ -252,6 +328,7 @@ void report(std::uintptr_t module_base, std::size_t subject, const char* when) {
                      flag);
         logger::info("store:     slot bytes {}", hex(bytes, store.stride > 32 ? 32 : store.stride));
         report_block(store, table, name, slot);
+        inspect_asset(store, table, name, slot);
     }
 }
 

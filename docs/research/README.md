@@ -1361,3 +1361,53 @@ only required them to share an archive. The 1092 is the number to trust.
 The earlier A/B result is unaffected -- 1388 against 1389 came from one script
 run over both dumps, so the difference of exactly one stands whatever the
 absolute figure.
+
+## The timer bug is a placeholder, not a broken widget
+
+Both versions of `core/countdown_timer.ymt` were already exported through OpenIV
+on 2026-08-23 and sat unread. Diffed, they change the whole shape of the problem.
+
+**The base game has no message field at all.** 2677 bytes against the update's
+4926, 121 changed lines, and the update is a rework rather than a regression: it
+wraps the text in a `UIPanel`, adds a `Visible` binding, swaps the background
+texture, and adds a second `UIText` the base version does not have:
+
+```xml
+<Item type="UIText">
+  <Name>TXT_Message</Name>
+  <RawText>Message</RawText>          <- the design-time placeholder
+  <MemberBindings>
+    <Item>
+      <MemberName>RawText</MemberName>
+      <Setup><Path>timerMessageString</Path></Setup>
+```
+
+`<RawText>` is what the widget shows before a binding fills it, exactly like the
+`<RawText>12:34</RawText>` on the timer beside it. The timer never shows its
+placeholder because `timerString` is always set. The message field shows *its*
+placeholder whenever `timerMessageString` is empty -- and the word in the file is
+the literal string "Message".
+
+**That is the entire bug.** Not a broken layout, not a missing asset: a
+design-time placeholder that reaches the screen.
+
+### What that rules out, and what it opens
+
+Reverting to the base file would have been the wrong fix even if it had been
+reachable. The base widget has no message field, so restoring it would remove a
+feature to hide a typo. The update's widget is the better one; it has one string
+too many.
+
+And the fix needs no file at all. The string lives in the loaded template, and
+slot 423 says where the template is. Blanking its first byte is the whole change.
+
+What has to be established first, and the probe now asks it every pass:
+
+- whether slot 423 is ever resident, and when -- a widget template may load with
+  the set at boot or only when a timer appears on screen
+- whether the literal string survives into the loaded asset, in ASCII or UTF-16,
+  at a stable offset from the asset pointer
+
+`inspect_asset` reports the slot's pointer, reference count and streaming state,
+and searches the first 64 KB after the pointer page by page, every read guarded.
+It writes nothing.
