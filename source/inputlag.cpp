@@ -79,7 +79,13 @@ void describe(const char* what, int id, HOOKPROC proc, DWORD thread, HHOOK resul
 // for failure should see success. Whatever it later passes to
 // UnhookWindowsHookEx simply fails, which is harmless.
 constexpr int kRefusedHook = WH_KEYBOARD_LL;
+// Off in a research build: the COM probe needs the game's hook in place, or no
+// keystroke ever reaches the callback whose cost is being measured.
+#ifdef RDR2FF_RESEARCH_TOOLS
+std::atomic<bool> g_refuse{false};
+#else
 std::atomic<bool> g_refuse{true};
+#endif
 HHOOK g_pretend = reinterpret_cast<HHOOK>(static_cast<std::uintptr_t>(0xF05105));
 
 HHOOK WINAPI set_a_detour(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread) {
@@ -146,8 +152,10 @@ void init() {
         MH_EnableHook(unhook) == MH_OK) {
         ++installed;
     }
-    logger::info("input: watching {} of 3 hook APIs, global {} will be refused",
-                 installed, hook_name(kRefusedHook));
+    logger::info("input: watching {} of 3 hook APIs, global {} {}", installed,
+                 hook_name(kRefusedHook),
+                 g_refuse.load(std::memory_order_relaxed) ? "will be refused"
+                                                          : "LEFT IN PLACE (research build)");
 }
 
 }  // namespace inputlag
