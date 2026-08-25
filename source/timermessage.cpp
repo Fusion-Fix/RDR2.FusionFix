@@ -1,0 +1,222 @@
+#include "timermessage.h"
+
+#include <windows.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "log.h"
+#include "mem.h"
+
+namespace timermessage {
+namespace {
+
+constexpr const char* kKnownVersion = "1.0.1491.50";
+
+// The countdown widget's message field shows its design-time placeholder.
+//
+// `core/countdown_timer.ymt` gained a second text node in a patch. It binds its
+// text to `timerMessageString`, and when that yields nothing the widget keeps
+// what the file authored -- the literal word "Message" -- and draws it over the
+// timer.
+//
+// The literal is in memory, but not where three earlier searches looked. It is
+// not inside the loaded asset or anywhere a pointer from the asset reaches: it
+// sits in a private allocation of its own, in a region that reads like the .ymt
+// with its element and value names intact:
+//
+//     Font....$title.........Message.... ....rage__LayoutParamInstanceAsset
+//     ........RawText.........timerMessageString.........PATH_RELATIVE
+//
+// So the fix is one byte -- provided the right "Message" is found, and there are
+// several wrong ones.
+constexpr const char* kAnchor = "timerMessageString";
+constexpr const char* kPlaceholder = "Message";
+
+// The anchor is what makes this safe.
+//
+// `Message` on its own occurs in at least five places, among them
+// `fwuiInputMessageAccept` and two copies in mapped regions that have nothing to
+// do with this widget. `timerMessageString` occurs where this widget's binding
+// is, and the placeholder sat 0x100 bytes in front of it. Anchoring on the rare
+// string and walking back a bounded distance picks the one and refuses the rest.
+constexpr std::size_t kLookBack = 0x400;
+
+// Budgets, so a sweep that finds nothing ends rather than runs.
+constexpr std::size_t kMaxBytes = 8ull * 1024 * 1024 * 1024;
+constexpr DWORD kMaxMilliseconds = 60 * 1000;
+
+bool copy_guarded(std::uintptr_t from, std::uint8_t* to, std::size_t count) {
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), count);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool blank_guarded(std::uintptr_t at) {
+    __try {
+        *reinterpret_cast<char*>(at) = 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool standalone_at(const std::vector<std::uint8_t>& block, std::size_t offset, const char* text) {
+    const std::size_t length = std::strlen(text);
+    if (offset == 0 || offset + length + 1 > block.size()) {
+        return false;
+    }
+    return block[offset - 1] == 0 && block[offset + length] == 0 &&
+           std::memcmp(block.data() + offset, text, length) == 0;
+}
+
+// Blanking a string the game is going to read again.
+//
+// The page is private and already writable in every observation so far, but a
+// resource block can be mapped read-only, and failing that quietly would look
+// exactly like the fix not working.
+bool make_writable(std::uintptr_t at, DWORD* previous) {
+    return VirtualProtect(reinterpret_cast<LPVOID>(at), 1, PAGE_READWRITE, previous) != 0;
+}
+
+std::size_t apply(bool write, std::size_t* candidates_out) {
+    const DWORD started = GetTickCount();
+    std::size_t scanned = 0;
+    std::size_t candidates = 0;
+    std::size_t blanked = 0;
+    std::vector<std::uint8_t> block;
+
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    auto address = reinterpret_cast<std::uintptr_t>(info.lpMinimumApplicationAddress);
+    const auto limit = reinterpret_cast<std::uintptr_t>(info.lpMaximumApplicationAddress);
+
+    while (address < limit && scanned < kMaxBytes) {
+        if (GetTickCount() - started > kMaxMilliseconds) {
+            logger::info("timer: gave up after {} MB", scanned / (1024 * 1024));
+            break;
+        }
+        MEMORY_BASIC_INFORMATION region{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(address), &region, sizeof(region)) == 0) {
+            break;
+        }
+        address = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
+
+        // Private only. The widget's block was private, and the two false
+        // positives that are not this widget were in mapped regions.
+        const bool worth_reading =
+            region.State == MEM_COMMIT && region.Type == MEM_PRIVATE &&
+            (region.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) != 0 &&
+            (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0;
+        if (!worth_reading || region.RegionSize == 0 || region.RegionSize > 512ull * 1024 * 1024) {
+            continue;
+        }
+
+        block.resize(region.RegionSize);
+        if (!copy_guarded(reinterpret_cast<std::uintptr_t>(region.BaseAddress), block.data(),
+                          block.size())) {
+            continue;
+        }
+        scanned += block.size();
+
+        const std::size_t anchor_length = std::strlen(kAnchor);
+        for (std::size_t i = 1; i + anchor_length + 1 < block.size(); ++i) {
+            if (!standalone_at(block, i, kAnchor)) {
+                continue;
+            }
+
+            // Walk back to the nearest standalone placeholder.
+            const std::size_t from = i > kLookBack ? i - kLookBack : 1;
+            std::size_t found = 0;
+            for (std::size_t j = i; j-- > from;) {
+                if (standalone_at(block, j, kPlaceholder)) {
+                    found = j;
+                    break;
+                }
+            }
+            const auto base = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+            if (found == 0) {
+                logger::info("timer: an anchor at 0x{:016X} has no placeholder within 0x{:X} bytes",
+                             base + i, kLookBack);
+                continue;
+            }
+
+            ++candidates;
+            logger::info("timer: placeholder at 0x{:016X}, {} bytes before the binding at 0x{:016X}",
+                         base + found, i - found, base + i);
+            if (!write) {
+                continue;
+            }
+
+            DWORD previous = 0;
+            const bool protected_ok = make_writable(base + found, &previous);
+            if (!blank_guarded(base + found)) {
+                logger::info("timer: writing failed at 0x{:016X}", base + found);
+                continue;
+            }
+            if (protected_ok) {
+                DWORD ignored = 0;
+                VirtualProtect(reinterpret_cast<LPVOID>(base + found), 1, previous, &ignored);
+            }
+
+            char check[8]{};
+            if (!copy_guarded(base + found, reinterpret_cast<std::uint8_t*>(check), sizeof(check)) ||
+                check[0] != 0) {
+                logger::info("timer: the write at 0x{:016X} did not take", base + found);
+                continue;
+            }
+            ++blanked;
+            logger::info("timer: placeholder at 0x{:016X} blanked", base + found);
+        }
+    }
+
+    if (candidates_out != nullptr) {
+        *candidates_out = candidates;
+    }
+    logger::info("timer: {} MB scanned, {} candidate(s), {} blanked", scanned / (1024 * 1024),
+                 candidates, blanked);
+    return blanked;
+}
+
+DWORD WINAPI run(LPVOID) {
+    // Late enough that the widget set is in memory, and repeated because the
+    // block may not exist until something has asked for a countdown.
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        Sleep(60 * 1000);
+        std::size_t candidates = 0;
+        if (apply(true, &candidates) > 0) {
+            return 0;
+        }
+        if (candidates == 0) {
+            logger::info("timer: nothing to blank yet, attempt {}", attempt + 1);
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+void init() {
+#ifndef RDR2FF_PROBES
+    // Not yet. The search is bounded and the write is one byte, but neither has
+    // been seen to change anything on screen, and a fix nobody has watched work
+    // is not a fix.
+#else
+    const std::string version = mem::main_module_version();
+    if (version != kKnownVersion) {
+        logger::info("timer: RDR2.exe is {} -- not sweeping", version.empty() ? "<unknown>"
+                                                                              : version);
+        return;
+    }
+    if (HANDLE handle = CreateThread(nullptr, 0, run, nullptr, 0, nullptr)) {
+        CloseHandle(handle);
+    }
+    logger::info("timer: will look for the countdown placeholder every minute");
+#endif
+}
+
+}  // namespace timermessage

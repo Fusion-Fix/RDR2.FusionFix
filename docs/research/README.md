@@ -2047,3 +2047,32 @@ unproductive.
 Either answer ends a line of enquiry, which is more than the last three runs
 managed. It reads only, skips executable images, and stops after 6 GB or 30
 seconds rather than scanning until something gives.
+
+### The sweep found it
+
+```
+sweep: standalone "Message" at 0x15C43544841  (private)
+sweep:   EL...Font....$title.........Message.... ....rage__LayoutParamInstanceAsset
+sweep: standalone "timerMessageString" at 0x15C43544941  (private)
+sweep:   ........RawText.............timerMessageString.........PATH_RELATIVE
+```
+
+`Font`, `$title`, `Message`, `RawText`, `timerMessageString`, `PATH_RELATIVE` --
+element and value names straight out of `core/countdown_timer.ymt`, in a private
+allocation of their own, `0x100` bytes apart and nowhere near the loaded asset.
+
+So the one-byte fix does exist. Three searches had established only that it was
+not in the neighbourhood they all shared, which is what a fourth question asked
+of the whole address space was for.
+
+**The anchor is what makes acting on it safe.** The sweep turned up five
+standalone copies of `Message`: two in mapped regions, two beside
+`fwuiInputMessageAccept` and `fwuiInputMessageBack`, and this one. Blanking by
+that word alone would hit input hints. `timerMessageString` occurs where this
+widget's binding is, so the search anchors on the rare string and walks back a
+bounded `0x400` for the placeholder in front of it.
+
+The write is one byte, restores page protection afterwards, and reads back before
+it is believed. It stays behind `RDR2FF_PROBES`: the search is bounded and the
+write is minimal, but nobody has yet watched it change anything on screen, and a
+fix nobody has seen work is not a fix.
