@@ -1411,3 +1411,30 @@ What has to be established first, and the probe now asks it every pass:
 `inspect_asset` reports the slot's pointer, reference count and streaming state,
 and searches the first 64 KB after the pointer page by page, every read guarded.
 It writes nothing.
+
+### The widget template is not resident at boot
+
+```
+19:49:33  slot 423 -- pointer 0x0, 0 reference(s), state 0
+19:50:33  slot 423 -- pointer 0x0, 0 reference(s), state 0
+19:52:33  slot 423 -- pointer 0x0, 0 reference(s), state 0
+          ... the session ran until 19:55:58
+```
+
+Three fixed samples, the last at +180 s, and three further minutes of play after
+it. So this says only that the timer widget is not loaded at boot -- not whether
+it ever loads, which is the question. The clock-instead-of-state mistake, made a
+second time one level down from where it was first fixed.
+
+The measurement itself is sound: the sack clip went resident between passes and
+was reported with a pointer, a reference and state 1. The instrument sees
+residency; it was not looking when it mattered.
+
+**So residency is now watched rather than sampled.** A second thread polls the
+named slots twice a second and reports the transition, in both directions. A
+widget template that exists only while it is on screen cannot be caught any other
+way.
+
+One line in that run meant nothing and should not have been printed: the sack
+clip was searched for the string "Message" and duly did not contain it. The
+needle now belongs to the store that has a reason to want it.

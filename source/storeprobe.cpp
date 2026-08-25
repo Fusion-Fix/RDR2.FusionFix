@@ -34,6 +34,11 @@ struct Subject {
     const char* dump_file;
     const char* const* names;
     std::size_t name_count;
+
+    // What to look for inside the loaded asset, if anything. Only the timer
+    // widget has a string worth finding; searching a clip dictionary for it
+    // produced a "not in the first 64 KB" line that meant nothing at all.
+    const char* needle;
 };
 
 // The first seven were guesses off the archive name and all seven missed, which
@@ -86,11 +91,11 @@ const char* const kClothNames[] = {
 
 const Subject kSubjects[] = {
     {"clip", assetstore::kClipStore, "clipstore-map.txt", kClipNames,
-     sizeof(kClipNames) / sizeof(kClipNames[0])},
+     sizeof(kClipNames) / sizeof(kClipNames[0]), nullptr},
     {"meta", 0x59B3E00, "metadatastore-map.txt", kMetaNames,
-     sizeof(kMetaNames) / sizeof(kMetaNames[0])},
+     sizeof(kMetaNames) / sizeof(kMetaNames[0]), "Message"},
     {"cloth", 0x5A8A810, "clothstore-map.txt", kClothNames,
-     sizeof(kClothNames) / sizeof(kClothNames[0])},
+     sizeof(kClothNames) / sizeof(kClothNames[0]), nullptr},
 };
 
 std::atomic<bool> g_redirects_active{true};
@@ -202,7 +207,8 @@ void report_block(const Store& store, std::uintptr_t table, const char* name, st
 // a design-time placeholder, <RawText>Message</RawText>, which shows on screen
 // whenever the binding behind it is empty -- that is the whole of the timer bug.
 // Finding it in the loaded template is what would turn the fix into one byte.
-void inspect_asset(const Store& store, std::uintptr_t table, const char* name, std::int32_t slot) {
+void inspect_asset(const Store& store, std::uintptr_t table, const char* name,
+                   std::int32_t slot, const char* needle) {
     std::uint8_t bytes[32]{};
     std::uint8_t flag = 0;
     if (!assetstore::read_slot(store, slot, bytes, &flag)) {
@@ -223,11 +229,14 @@ void inspect_asset(const Store& store, std::uintptr_t table, const char* name, s
 
     // Bounded, page by page, and every read guarded: this is a pointer into the
     // game's heap and the size of what it points at is unknown.
+    if (needle == nullptr) {
+        return;
+    }
     constexpr std::size_t kWindow = 64 * 1024;
     constexpr std::size_t kStep = 4096;
     const auto base = reinterpret_cast<std::uintptr_t>(asset);
-    static const char kNeedle[] = "Message";
-    constexpr std::size_t kNeedleLength = sizeof(kNeedle) - 1;
+    const char* kNeedle = needle;
+    const std::size_t kNeedleLength = std::strlen(needle);
     int found = 0;
     for (std::size_t offset = 0; offset + kStep <= kWindow && found < 8; offset += kStep) {
         std::uint8_t page[kStep]{};
@@ -245,7 +254,7 @@ void inspect_asset(const Store& store, std::uintptr_t table, const char* name, s
             if (!ascii && !wide) {
                 continue;
             }
-            logger::info("asset:   \"Message\" ({}) at asset+0x{:X}  ->  0x{:016X}",
+            logger::info("asset:   \"{}\" ({}) at asset+0x{:X}  ->  0x{:016X}", needle,
                          wide ? "utf-16" : "ascii", offset + i, base + offset + i);
             if (++found >= 8) {
                 break;
@@ -253,7 +262,7 @@ void inspect_asset(const Store& store, std::uintptr_t table, const char* name, s
         }
     }
     if (found == 0) {
-        logger::info("asset:   \"Message\" is not in the first {} KB", kWindow / 1024);
+        logger::info("asset:   \"{}\" is not in the first {} KB", needle, kWindow / 1024);
     }
 }
 
@@ -348,7 +357,73 @@ void report(std::uintptr_t module_base, std::size_t subject, const char* when) {
                      flag);
         logger::info("store:     slot bytes {}", hex(bytes, store.stride > 32 ? 32 : store.stride));
         report_block(store, table, name, slot);
-        inspect_asset(store, table, name, slot);
+        inspect_asset(store, table, name, slot, what.needle);
+    }
+}
+
+
+// Watch the named slots for the moment they load.
+//
+// Three fixed samples missed the timer widget entirely: the last one fell at
+// +180 s and the session ran three minutes longer. A widget template that only
+// exists while it is on screen cannot be caught by a clock, only by watching --
+// the same lesson the map fill already taught, applied one level down.
+struct Watched {
+    std::size_t subject;
+    const char* name;
+    std::int32_t slot;
+    bool resident;
+};
+
+DWORD WINAPI watch(LPVOID parameter) {
+    const auto module_base = reinterpret_cast<std::uintptr_t>(parameter);
+    while (!assetstore::populated(module_base)) {
+        Sleep(5000);
+    }
+    Sleep(15 * 1000);
+
+    std::vector<Watched> watched;
+    for (std::size_t subject = 0; subject < sizeof(kSubjects) / sizeof(kSubjects[0]); ++subject) {
+        Store store{};
+        if (!assetstore::read_store(module_base + kSubjects[subject].rva, &store)) {
+            continue;
+        }
+        for (std::size_t i = 0; i < kSubjects[subject].name_count; ++i) {
+            const char* name = kSubjects[subject].names[i];
+            const std::int32_t slot = assetstore::find_slot(store, assetstore::joaat(name));
+            if (slot >= 0) {
+                watched.push_back({subject, name, slot, false});
+            }
+        }
+    }
+    logger::info("asset: watching {} slot(s) for the moment they load", watched.size());
+
+    std::uintptr_t table = 0;
+    assetstore::read_pointer(module_base + assetstore::kStreamTable, &table);
+
+    for (;;) {
+        for (Watched& entry : watched) {
+            Store store{};
+            if (!assetstore::read_store(module_base + kSubjects[entry.subject].rva, &store)) {
+                continue;
+            }
+            std::uint8_t bytes[32]{};
+            std::uint8_t flag = 0;
+            if (!assetstore::read_slot(store, entry.slot, bytes, &flag)) {
+                continue;
+            }
+            const bool resident = *reinterpret_cast<void* const*>(bytes) != nullptr;
+            if (resident == entry.resident) {
+                continue;
+            }
+            entry.resident = resident;
+            if (!resident) {
+                logger::info("asset: \"{}\" slot {} unloaded", entry.name, entry.slot);
+                continue;
+            }
+            inspect_asset(store, table, entry.name, entry.slot, kSubjects[entry.subject].needle);
+        }
+        Sleep(500);
     }
 }
 
@@ -409,6 +484,10 @@ void init(std::uintptr_t module_base, bool redirects_active) {
     }
     if (HANDLE handle =
             CreateThread(nullptr, 0, run, reinterpret_cast<LPVOID>(module_base), 0, nullptr)) {
+        CloseHandle(handle);
+    }
+    if (HANDLE handle =
+            CreateThread(nullptr, 0, watch, reinterpret_cast<LPVOID>(module_base), 0, nullptr)) {
         CloseHandle(handle);
     }
     logger::info("store: watching {} store(s), reporting once they fill",
