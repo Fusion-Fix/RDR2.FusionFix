@@ -44,6 +44,32 @@ constexpr const char* kPlaceholder = "Message";
 // string and walking back a bounded distance picks the one and refuses the rest.
 constexpr std::size_t kLookBack = 0x400;
 
+// The instance, as opposed to the template.
+//
+// Writing to the block that reads like the .ymt changed nothing on screen, three
+// times, and the differential says why. Listing every standalone "Message" in
+// the process, with and without a countdown up, gives five constant ones and one
+// that appears with the widget:
+//
+//   0x…6469B189   ...UI_EVENT_CHANNEL_STARTUP....Message....fwuiInputMessageAccept
+//   0x…6469C665   ...tile_selected...............Message....fwuiInputMessageAccept
+//   0x…67925208   ...BuyPrompt..................Message....fwuiInputMessageAccept
+//   0x…67926660   ...back.......................Message....fwuiInputMessageBack
+//   0x…67928F54   ...back.......................Message....fwuiInputMessageBack
+//   0x…63527B4C   ..............................Message.?...GKc?...p..c?      <- new
+//
+// The five are input hints and are constant. The sixth has no element names
+// around it at all -- just the string and then bytes that look like floats -- so
+// it is a live UI object holding its text beside its layout numbers, which is
+// what gets drawn. The widget copies the literal out of the template when it is
+// built, and that is why editing the template afterwards could never work.
+//
+// There is no rare string to anchor on here, so the rule is exclusion: a
+// standalone "Message" that is not one of the input hints, found while the
+// countdown widget is resident.
+constexpr const char* kNotThisOne = "fwuiInputMessage";
+constexpr std::size_t kContextAfter = 64;
+
 // Budgets, so a sweep that finds nothing ends rather than runs.
 constexpr std::size_t kMaxBytes = 8ull * 1024 * 1024 * 1024;
 constexpr DWORD kMaxMilliseconds = 60 * 1000;
@@ -211,8 +237,44 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
                 const std::uint8_t c = data[from + k];
                 context.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
             }
-            logger::info("timer: \"{}\" at 0x{:016X}  {}", kPlaceholder, base + j, context);
+            // Is this one of the input hints?
+            bool input_hint = false;
+            const std::size_t window = j + kContextAfter < size ? kContextAfter : size - j - 1;
+            for (std::size_t k = 0; k + std::strlen(kNotThisOne) < window; ++k) {
+                if (std::memcmp(data + j + k, kNotThisOne, std::strlen(kNotThisOne)) == 0) {
+                    input_hint = true;
+                    break;
+                }
+            }
+            logger::info("timer: \"{}\" at 0x{:016X}  {}{}", kPlaceholder, base + j, context,
+                         input_hint ? "   [input hint]" : "   <-- not a hint");
             ++seen;
+
+            if (input_hint || !write) {
+                continue;
+            }
+            ++candidates;
+
+            DWORD before = 0;
+            const std::size_t span = std::strlen(kPlaceholder) + 1;
+            const bool protection = make_writable(base + j, span, &before);
+            if (!write_guarded(base + j, kReplacement)) {
+                logger::info("timer: writing the live copy at 0x{:016X} failed", base + j);
+                continue;
+            }
+            if (protection) {
+                DWORD ignored = 0;
+                VirtualProtect(reinterpret_cast<LPVOID>(base + j), span, before, &ignored);
+            }
+            char proof[16]{};
+            if (!copy_guarded(base + j, reinterpret_cast<std::uint8_t*>(proof), sizeof(proof) - 1) ||
+                std::strcmp(proof, kReplacement) != 0) {
+                logger::info("timer: the live copy at 0x{:016X} did not take", base + j);
+                continue;
+            }
+            ++blanked;
+            logger::info("timer: the live copy at 0x{:016X} is now \"{}\"", base + j,
+                         kReplacement);
         }
 
         for (std::size_t i = 1; (i = find_standalone(data, size, i, kAnchor)) != SIZE_MAX; ++i) {

@@ -2148,3 +2148,39 @@ surrounding context, and the pass runs every twenty seconds.
 
 Whatever address is absent before a countdown and present during one is the copy
 the widget actually draws from.
+
+### The differential, and the answer
+
+Every standalone `Message` in the process, listed pass after pass. Without a
+countdown, five, and always the same five:
+
+```
+...UI_EVENT_CHANNEL_STARTUP....Message....fwuiInputMessageAccept
+...tile_selected...............Message....fwuiInputMessageAccept
+...BuyPrompt...................Message....fwuiInputMessageAccept
+...back........................Message....fwuiInputMessageBack
+...back........................Message....fwuiInputMessageBack
+```
+
+With one up, six, and the extra one is in a different region entirely:
+
+```
+0x23F63527B4C   ..............................Message.?...GKc?...p..c?
+```
+
+No element names around it -- no `RawText`, no `PATH_RELATIVE`, nothing that
+reads like the source file. Just the string, and then bytes with `3F` in the high
+positions, which is what floats near 1.0 look like. **That is a live UI object
+holding its text beside its layout numbers**, and it is what gets drawn.
+
+So the whole sequence explains itself. The block that reads like the `.ymt` is
+the template; the widget copies the literal out of it when it is built; and every
+one of the three writes went to the template *after* the instance already had its
+own copy. The writes were correct, the target was not, and "still says Message"
+was the same observation each time for the same reason.
+
+**The rule for finding the live one is exclusion, not an anchor.** There is no
+rare string beside it. The five constants are input hints and carry
+`fwuiInputMessage` within the next 64 bytes; what does not, while the countdown
+widget is resident, is the copy being drawn. Every hit is logged either way, with
+its context and which of the two it was judged to be.
