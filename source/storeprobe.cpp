@@ -11,6 +11,7 @@
 
 #include "assetstore.h"
 #include "log.h"
+#include "timermessage.h"
 #include "mem.h"
 
 namespace storeprobe {
@@ -647,6 +648,9 @@ DWORD WINAPI watch(LPVOID parameter) {
             }
             inspect_asset(store, table, entry.name, entry.slot,
                           kSubjects[entry.subject].needles);
+            if (kSubjects[entry.subject].needles != nullptr) {
+                timermessage::sweep_now();
+            }
 
             // Once, and only for the widget: the sweep is expensive and there is
             // exactly one question it answers.

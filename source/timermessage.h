@@ -23,4 +23,8 @@ namespace timermessage {
 
 void init();
 
+// Ask for a pass now. The store probe calls this the moment the countdown
+// widget goes resident, which is the only moment that lands before it is drawn.
+void sweep_now();
+
 }  // namespace timermessage

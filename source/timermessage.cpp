@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -46,6 +47,22 @@ constexpr std::size_t kLookBack = 0x400;
 // Budgets, so a sweep that finds nothing ends rather than runs.
 constexpr std::size_t kMaxBytes = 8ull * 1024 * 1024 * 1024;
 constexpr DWORD kMaxMilliseconds = 60 * 1000;
+
+// Is the whole region readable? Touching one byte per page answers it, and a
+// region that faults is skipped rather than taking the pass with it.
+bool readable_through(const std::uint8_t* data, std::size_t size) {
+    __try {
+        for (std::size_t offset = 0; offset < size; offset += 4096) {
+            volatile std::uint8_t probe = data[offset];
+            (void)probe;
+        }
+        volatile std::uint8_t last = data[size - 1];
+        (void)last;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 
 bool copy_guarded(std::uintptr_t from, std::uint8_t* to, std::size_t count) {
     __try {
@@ -139,7 +156,6 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
     std::size_t candidates = 0;
     std::size_t blanked = 0;
     std::size_t seen = 0;
-    std::vector<std::uint8_t> block;
 
     SYSTEM_INFO info{};
     GetSystemInfo(&info);
@@ -167,12 +183,15 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
             continue;
         }
 
-        block.resize(region.RegionSize);
-        if (!copy_guarded(reinterpret_cast<std::uintptr_t>(region.BaseAddress), block.data(),
-                          block.size())) {
+        // In place. Copying every region into a buffer is what made a pass take
+        // 47 seconds over 7 GB -- the comparison was never the cost, the memory
+        // bandwidth was. A fault takes the region with it and nothing else.
+        const auto* data = static_cast<const std::uint8_t*>(region.BaseAddress);
+        const std::size_t size = region.RegionSize;
+        if (!readable_through(data, size)) {
             continue;
         }
-        scanned += block.size();
+        scanned += size;
 
         // Every standalone placeholder in the region, whether or not it belongs
         // to this widget.
@@ -182,33 +201,32 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
         // the string once when it is built and keeps its own copy -- so what is
         // wanted is the address that *appears* when a countdown does. Listing
         // them all, run after run, is what makes that difference visible.
-        for (std::size_t j = 0; (j = find_standalone(block.data(), block.size(), j,
-                                                     kPlaceholder)) != SIZE_MAX;
+        for (std::size_t j = 0; (j = find_standalone(data, size, j, kPlaceholder)) != SIZE_MAX;
              ++j) {
             const auto base = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
             const std::size_t from = j >= 40 ? j - 40 : 0;
-            const std::size_t count = j + 48 < block.size() ? j + 48 - from : 0;
+            const std::size_t count = j + 48 < size ? j + 48 - from : 0;
             std::string context;
             for (std::size_t k = 0; k < count; ++k) {
-                const std::uint8_t c = block[from + k];
+                const std::uint8_t c = data[from + k];
                 context.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
             }
             logger::info("timer: \"{}\" at 0x{:016X}  {}", kPlaceholder, base + j, context);
             ++seen;
         }
 
-        for (std::size_t i = 1; (i = find_standalone(block.data(), block.size(), i, kAnchor)) !=
-                                SIZE_MAX;
-             ++i) {
+        for (std::size_t i = 1; (i = find_standalone(data, size, i, kAnchor)) != SIZE_MAX; ++i) {
 
             // Walk back to the nearest standalone placeholder.
-            const std::size_t from = i > kLookBack ? i - kLookBack : 1;
+            const std::size_t back = i > kLookBack ? i - kLookBack : 1;
             std::size_t found = 0;
-            for (std::size_t j = i; j-- > from;) {
-                if (standalone_at(block, j, kPlaceholder)) {
-                    found = j;
+            for (std::size_t j = back; j < i;) {
+                const std::size_t hit = find_standalone(data, i, j, kPlaceholder);
+                if (hit == SIZE_MAX) {
                     break;
                 }
+                found = hit;
+                j = hit + 1;
             }
             const auto base = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
             if (found == 0) {
@@ -258,6 +276,16 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
     return blanked;
 }
 
+std::atomic<bool> g_asked{false};
+
+}  // namespace
+
+void sweep_now() {
+    g_asked.store(true, std::memory_order_relaxed);
+}
+
+namespace {
+
 DWORD WINAPI run(LPVOID) {
     // Early, then on and on.
     //
@@ -282,7 +310,16 @@ DWORD WINAPI run(LPVOID) {
         if (blanked > 0 && total > blanked) {
             logger::info("timer: it came back and was blanked again ({} times now)", total);
         }
-        Sleep(20 * 1000);
+        // Twenty seconds is a long time when the thing being looked for appears
+        // with the widget and is read the instant it is drawn. The watcher sees
+        // slot 423 go resident within half a second and asks for a pass, which
+        // is the only timing that has a chance of landing in between.
+        for (int waited = 0; waited < 20; ++waited) {
+            if (g_asked.exchange(false, std::memory_order_relaxed)) {
+                break;
+            }
+            Sleep(1000);
+        }
     }
     return 0;
 }
