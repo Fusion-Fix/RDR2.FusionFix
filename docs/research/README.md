@@ -1542,3 +1542,40 @@ rather than their contents, and it turns out not even to see them individually.
 
 The mapping has to live in the packfile manager's own array, indexed by exactly
 that id. Finding it is the ClipStore recipe again and wants Ghidra open.
+
+## Found: the array that turns an archive id into an archive
+
+`+0x2B44ADC` is four lines and it is the whole answer:
+
+```c
+packfile = ((void **)imageArray)[handle >> 16];
+packfile->vtable[0x2A0](packfile, handle, buffer, 0x100, 0);
+packfile->vtable[0x368](packfile, out, handle);
+```
+
+So the top sixteen bits of every binding this project reads index **one array of
+real packfile objects**, each with a vtable of its own, and one of the two
+virtuals fills a 256-byte buffer -- almost certainly the path.
+
+```
+image array pointer   +0x5431A20
+entry                 8 bytes, indexed by handle >> 16
+```
+
+It was found without reading a single decompiled function first: scanning the
+streaming cluster for a shift-by-sixteen turned up nineteen sites, and one of
+them is `shr rcx,10h` followed immediately by `mov rbx,[rax+rcx*8]` and a call
+through the object's own vtable. Two more sites nearby index the same way into a
+144-byte-per-entry table, which is a different view of the same thing.
+
+**This is the layer `GetDevice` does not expose.** The resolver hands back the
+containing device -- 33 archive paths shared three objects -- and there is
+nothing there to carry an id. One layer down, every archive is its own object.
+
+The probe reads the objects rather than calling the virtuals: a formatting call
+would be shorter and would re-enter the engine from a thread it does not know
+about. For eight ids it dumps `0x100` bytes and follows every aligned word that
+points at a printable, null-terminated string. `0x0047` is the anchor that pins
+whichever offset holds the name, and the other seven are the ones two open
+questions depend on -- `0x0C57` for Micah's cloth, `0x083D` and `0x0E47` for the
+sack, whose identities are already proven and therefore check the method.

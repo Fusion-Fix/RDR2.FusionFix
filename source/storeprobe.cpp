@@ -462,6 +462,91 @@ DWORD WINAPI watch(LPVOID parameter) {
     }
 }
 
+// Archive ids, and the objects behind them.
+//
+// +0x2B44ADC reads `imageArray[handle >> 16]` and calls two virtuals on what it
+// finds, one of them filling a 256-byte buffer -- so the top sixteen bits of
+// every binding this project reads are an index into one array of real packfile
+// objects, each with a vtable of its own. That is the layer GetDevice does not
+// expose: it hands back the containing device, shared between archives.
+//
+// The objects are read rather than the virtuals called. A formatting call would
+// be shorter and would re-enter the engine from a thread it does not know about.
+//
+// One known pair pins whatever offset holds the name: archive 0x0047 is
+// widgets.rpf, because it registered 457 entries and 457 is update_4.rpf's file
+// count against the base game's 401.
+constexpr std::uintptr_t kImageArray = 0x5431A20;
+
+constexpr std::uint32_t kInterestingImages[] = {
+    0x0047,  // widgets.rpf -- the anchor
+    0x083D,  // the base game's clip_amb_wander.rpf, proven by the A/B run
+    0x0E47,  // the patch archive that replaces the sack clip, one file in total
+    0x0C57,  // all four of Micah's cloth files, and 146 files in ClothStore
+    0x0AC4, 0x0AC5, 0x0AC7, 0x0AC8,  // the other large cloth contributors
+};
+
+// Anything printable and long enough to be a name, wherever it hides.
+void report_strings_in(std::uintptr_t address, const char* what) {
+    std::uint8_t bytes[0x100]{};
+    if (!copy_guarded(address, bytes, sizeof(bytes))) {
+        logger::info("image:     {} at 0x{:016X} could not be read", what, address);
+        return;
+    }
+
+    std::string text;
+    text.reserve(sizeof(bytes));
+    for (std::uint8_t c : bytes) {
+        text.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
+    }
+    logger::info("image:     {} 0x{:016X}  {}", what, address, text);
+
+    // Every aligned word that could be a pointer to a string gets followed once.
+    for (std::size_t offset = 0; offset + 8 <= sizeof(bytes); offset += 8) {
+        std::uintptr_t candidate = 0;
+        std::memcpy(&candidate, bytes + offset, sizeof(candidate));
+        if (candidate < 0x10000 || candidate > 0x7FFFFFFFFFFF) {
+            continue;
+        }
+        std::uint8_t target[64]{};
+        if (!copy_guarded(candidate, target, sizeof(target))) {
+            continue;
+        }
+        std::size_t length = 0;
+        while (length < sizeof(target) && target[length] >= 0x20 && target[length] < 0x7F) {
+            ++length;
+        }
+        if (length < 4 || length >= sizeof(target) || target[length] != 0) {
+            continue;
+        }
+        logger::info("image:       +0x{:02X} -> \"{}\"", offset,
+                     std::string(reinterpret_cast<const char*>(target), length));
+    }
+}
+
+void report_images(std::uintptr_t module_base) {
+    std::uintptr_t array = 0;
+    if (!assetstore::read_pointer(module_base + kImageArray, &array) || array == 0) {
+        logger::info("image: the archive array at +0x{:X} could not be read", kImageArray);
+        return;
+    }
+    logger::info("image: the archive array is at 0x{:016X}", array);
+
+    for (std::uint32_t id : kInterestingImages) {
+        std::uintptr_t object = 0;
+        if (!assetstore::read_pointer(array + static_cast<std::uintptr_t>(id) * 8, &object)) {
+            logger::info("image: {:04X} -- the slot could not be read", id);
+            continue;
+        }
+        if (object == 0) {
+            logger::info("image: {:04X} -- no archive", id);
+            continue;
+        }
+        logger::info("image: {:04X} -> 0x{:016X}", id, object);
+        report_strings_in(object, "object");
+    }
+}
+
 DWORD WINAPI run(LPVOID parameter) {
     const auto module_base = reinterpret_cast<std::uintptr_t>(parameter);
 
@@ -486,6 +571,7 @@ DWORD WINAPI run(LPVOID parameter) {
         }
     }
     logger::info("store: the map filled after {} s", waited);
+    report_images(module_base);
 
     // Let the load finish, and let rebind::apply go first -- its write lands at
     // +10 s, so reporting at +20 s shows the result rather than racing it.
