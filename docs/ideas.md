@@ -330,6 +330,27 @@ private allocations of at most 8 MB, assembling the search terms at runtime so i
 stops finding its own log, and giving it a time budget turned a silence into a
 result.
 
+## 9. Keyboard input lag while tabbed out -- done
+
+Reported by rschi from his own play, and fixed the same evening. Alt-tabbing out
+of the game made typing lag in every application on the machine.
+
+`RDR2.exe` installs `WH_KEYBOARD_LL` with thread 0 -- global -- one second into
+startup and never removes it. Windows answers a low-level keyboard hook
+synchronously in the installing process, and a backgrounded game is throttled by
+design, so every keystroke everywhere waits on it.
+
+The plugin declines that one hook and hands back a handle that looks valid. The
+lag is gone; menus, text entry, alt-tab and the Social Club overlay were all
+checked and behave.
+
+**Two things worth carrying forward.** The workaround the internet gives for this
+-- run the benchmark once -- unhooks nothing at all, which the log showed
+directly; it treats a symptom that was never removed. And this is the first fix
+here that hooks a Windows API rather than a game address, so it needs no
+signature, no offset and no version gate. Where a bug can be reached that way, it
+should be.
+
 ## Deliberately not on this list
 
 **The Vulkan + Resizable BAR video memory leak** and **pipeline cache stutter**

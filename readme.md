@@ -206,6 +206,26 @@ Only on game version 1.0.1491.50.
 [How it was found](docs/research/README.md)
 </details>
 
+### Input
+
+<details>
+<summary><b>Typing lags everywhere while the game is running</b> — fixed</summary>
+
+Alt-tab out of Red Dead Redemption 2 and every keystroke in every other
+application arrives late. It is not the game that is slow; it is the whole
+machine.
+
+The game installs a keyboard hook that Windows answers system-wide, and it
+never takes it back. Anything running in the background gets throttled, so every
+keypress everywhere waits for the game to reply. The advice you will find online
+— run the benchmark once — does not remove the hook and does not help.
+
+The plugin declines that hook. Nothing else about the game's input changes.
+
+No setting: input lag across the whole system is a defect. This one is not tied
+to a game version either.
+</details>
+
 ## Known limits
 
 A single frame can go uncorrected at a camera cut, most visible when the two

@@ -1,4 +1,4 @@
-#include "inputprobe.h"
+#include "inputlag.h"
 
 #include <windows.h>
 
@@ -9,7 +9,7 @@
 
 #include "log.h"
 
-namespace inputprobe {
+namespace inputlag {
 namespace {
 
 using SetHookAFn = HHOOK(WINAPI*)(int, HOOKPROC, HINSTANCE, DWORD);
@@ -118,9 +118,6 @@ BOOL WINAPI unhook_detour(HHOOK hook) {
 }  // namespace
 
 void init() {
-#ifndef RDR2FF_RESEARCH_TOOLS
-    (void)0;
-#else
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     if (user32 == nullptr) {
         logger::info("input: no user32");
@@ -151,7 +148,6 @@ void init() {
     }
     logger::info("input: watching {} of 3 hook APIs, global {} will be refused",
                  installed, hook_name(kRefusedHook));
-#endif
 }
 
-}  // namespace inputprobe
+}  // namespace inputlag

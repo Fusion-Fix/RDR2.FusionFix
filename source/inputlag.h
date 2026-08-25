@@ -14,13 +14,18 @@
 // goes away for the session -- fits: once the world has loaded, the message pump
 // answers in time.
 //
-// This changes nothing. It records which hooks are installed, of what type, and
-// from where, so that refusing one can be a decision rather than a guess.
+// Measured on 2026-08-23: RDR2.exe installs it a second into startup with
+// thread 0 -- global -- and never removes it. The circulating workaround of
+// running the benchmark unhooks nothing, which is why it does not help.
 //
-// No game addresses are involved: this hooks a Windows API, so it holds on any
-// build of the game.
-namespace inputprobe {
+// So the hook is declined, and the game handed a handle that looks fine.
+// Tested: the lag is gone and menus, text entry, alt-tab and the overlay all
+// behave. Not a setting -- system-wide input lag is a defect.
+//
+// No game addresses are involved: this hooks a Windows API, so unlike the rest
+// of this plugin it is not tied to one build of the game.
+namespace inputlag {
 
 void init();
 
-}  // namespace inputprobe
+}  // namespace inputlag
