@@ -15,6 +15,7 @@
 #include "bootflow.h"
 #include "datafiles.h"
 #include "deviceprobe.h"
+#include "inputprobe.h"
 #include "parseprobe.h"
 #include "tocprobe.h"
 #include "config.h"
@@ -562,6 +563,8 @@ DWORD WINAPI worker(LPVOID) {
     // exactly this: deviceprobe hooks the packfile Open, which is the one
     // function the dump was taken to read. A hook and a dump of the same
     // function are mutually exclusive.
+    inputprobe::init();
+
     constexpr bool kProbesWhileDumping = false;
     if (kProbesWhileDumping) {
         parseprobe::init(module.base);

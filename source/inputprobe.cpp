@@ -1,0 +1,123 @@
+#include "inputprobe.h"
+
+#include <windows.h>
+
+#include <MinHook.h>
+
+#include <atomic>
+#include <string>
+
+#include "log.h"
+
+namespace inputprobe {
+namespace {
+
+using SetHookAFn = HHOOK(WINAPI*)(int, HOOKPROC, HINSTANCE, DWORD);
+using SetHookWFn = HHOOK(WINAPI*)(int, HOOKPROC, HINSTANCE, DWORD);
+using UnhookFn = BOOL(WINAPI*)(HHOOK);
+
+SetHookAFn g_set_a = nullptr;
+SetHookWFn g_set_w = nullptr;
+UnhookFn g_unhook = nullptr;
+
+const char* hook_name(int id) {
+    switch (id) {
+        case WH_KEYBOARD: return "WH_KEYBOARD";
+        case WH_KEYBOARD_LL: return "WH_KEYBOARD_LL";
+        case WH_MOUSE: return "WH_MOUSE";
+        case WH_MOUSE_LL: return "WH_MOUSE_LL";
+        case WH_GETMESSAGE: return "WH_GETMESSAGE";
+        case WH_CALLWNDPROC: return "WH_CALLWNDPROC";
+        case WH_CBT: return "WH_CBT";
+        case WH_SHELL: return "WH_SHELL";
+        case WH_FOREGROUNDIDLE: return "WH_FOREGROUNDIDLE";
+        default: return "other";
+    }
+}
+
+// Which module a callback belongs to, which is the useful half of the answer:
+// the game itself, the Social Club overlay, or something else entirely.
+std::string module_of(HOOKPROC proc) {
+    HMODULE owner = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(proc), &owner) == 0 ||
+        owner == nullptr) {
+        return "<unknown>";
+    }
+    wchar_t wide[MAX_PATH]{};
+    if (GetModuleFileNameW(owner, wide, MAX_PATH) == 0) {
+        return "<unknown>";
+    }
+    const wchar_t* leaf = wcsrchr(wide, static_cast<wchar_t>(92));  // backslash
+    const wchar_t* name = leaf != nullptr ? leaf + 1 : wide;
+    std::string out;
+    for (const wchar_t* p = name; *p != 0; ++p) {
+        out.push_back(*p < 0x80 ? static_cast<char>(*p) : '?');
+    }
+    return out;
+}
+
+void describe(const char* what, int id, HOOKPROC proc, DWORD thread, HHOOK result) {
+    logger::info("input: {} {} ({}) from {} thread {} -> {}", what, id, hook_name(id),
+                 module_of(proc), thread, result != nullptr ? "installed" : "failed");
+}
+
+HHOOK WINAPI set_a_detour(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread) {
+    const HHOOK result = g_set_a(id, proc, instance, thread);
+    describe("SetWindowsHookExA", id, proc, thread, result);
+    return result;
+}
+
+HHOOK WINAPI set_w_detour(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread) {
+    const HHOOK result = g_set_w(id, proc, instance, thread);
+    describe("SetWindowsHookExW", id, proc, thread, result);
+    return result;
+}
+
+BOOL WINAPI unhook_detour(HHOOK hook) {
+    const BOOL result = g_unhook(hook);
+    logger::info("input: UnhookWindowsHookEx 0x{:016X} -> {}",
+                 reinterpret_cast<std::uintptr_t>(hook), result != 0 ? "ok" : "failed");
+    return result;
+}
+
+}  // namespace
+
+void init() {
+#ifndef RDR2FF_RESEARCH_TOOLS
+    (void)0;
+#else
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 == nullptr) {
+        logger::info("input: no user32");
+        return;
+    }
+    auto* set_a = GetProcAddress(user32, "SetWindowsHookExA");
+    auto* set_w = GetProcAddress(user32, "SetWindowsHookExW");
+    auto* unhook = GetProcAddress(user32, "UnhookWindowsHookEx");
+
+    int installed = 0;
+    if (set_a != nullptr &&
+        MH_CreateHook(set_a, reinterpret_cast<void*>(&set_a_detour),
+                      reinterpret_cast<void**>(&g_set_a)) == MH_OK &&
+        MH_EnableHook(set_a) == MH_OK) {
+        ++installed;
+    }
+    if (set_w != nullptr &&
+        MH_CreateHook(set_w, reinterpret_cast<void*>(&set_w_detour),
+                      reinterpret_cast<void**>(&g_set_w)) == MH_OK &&
+        MH_EnableHook(set_w) == MH_OK) {
+        ++installed;
+    }
+    if (unhook != nullptr &&
+        MH_CreateHook(unhook, reinterpret_cast<void*>(&unhook_detour),
+                      reinterpret_cast<void**>(&g_unhook)) == MH_OK &&
+        MH_EnableHook(unhook) == MH_OK) {
+        ++installed;
+    }
+    logger::info("input: watching {} of 3 hook APIs", installed);
+#endif
+}
+
+}  // namespace inputprobe
