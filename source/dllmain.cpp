@@ -17,6 +17,7 @@
 #include "deviceprobe.h"
 #include "comprobe.h"
 #include "inputlag.h"
+#include "memwatch.h"
 #include "parseprobe.h"
 #include "tocprobe.h"
 #include "config.h"
@@ -565,9 +566,9 @@ DWORD WINAPI worker(LPVOID) {
     // function the dump was taken to read. A hook and a dump of the same
     // function are mutually exclusive.
     inputlag::init();
-    comprobe::init();
+    memwatch::init();
 
-    constexpr bool kProbesWhileDumping = false;
+    constexpr bool kProbesWhileDumping = true;
     if (kProbesWhileDumping) {
         parseprobe::init(module.base);
         deviceprobe::init(module.base);

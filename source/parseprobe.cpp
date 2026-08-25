@@ -53,7 +53,7 @@ std::atomic<bool> g_draining{false};
 constexpr unsigned long long kFreeLines = 300;
 
 bool interesting(const char* path) {
-    static const char* kWords[] = {"countdown", "widget", "timer", "hud"};
+    static const char* kWords[] = {"gameconfig", "config", "countdown", "widget", "timer", "hud"};
     for (const char* word : kWords) {
         if (std::strstr(path, word) != nullptr) {
             return true;
