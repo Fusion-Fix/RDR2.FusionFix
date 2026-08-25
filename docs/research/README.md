@@ -963,3 +963,53 @@ work moves to the global table entry and its archive binding.
 Two of ClipStore's overrides, `+0x2BB8B34` and `+0x2BB5044`, have no function
 defined in the dump. They are reached only through the vtable, so the analyser
 never found them; they need to be created by hand before they read.
+
+### Measured: one slot per name, and the archives collide before the lookup
+
+Run of 2026-08-25, `--with-probes`, read twice from a live game:
+
+```
+store [45s]:  ClipStore base index 295811, stride 0x20, 10331 bucket(s)
+store [45s]:  27499 entries, longest chain 11
+store [45s]:  0 duplicate hash(es)
+store [195s]: 27499 entries          <- identical
+```
+
+**Zero duplicates in 27,499 entries.** A name owns exactly one slot, so the
+lookup cannot tell two archives apart -- by the time it runs, one of them has
+already won. That closes the hook at `+0x14A6EC` as a way to choose between
+archives. It stays open as a way to point a name at a *different* slot, which is
+a different and smaller trick.
+
+**The map does not grow.** Byte for byte the same count at 45 seconds, with the
+menu up, and at 195 seconds in a loaded world. So ClipStore is built once during
+boot out of the archive tables of contents, and the winner is settled before the
+first frame. That is worth knowing on its own: it makes the decision a boot-time
+one, not a hot-path one -- and boot-time, at mount, is exactly where the shipped
+path rewrite in `datafiles.cpp` already acts. The store layer would not be an
+improvement on it; it would be the same decision made one layer later.
+
+10331 buckets for 27499 entries is a load factor of 2.7 with a longest chain of
+11, so the map is healthy and the walk is trustworthy.
+
+### All seven name guesses missed
+
+```
+"clip_amb_wander"             -> 0xF0C3C096   not in the map
+"amb_wander"                  -> 0xDB1944FF   not in the map
+"anim/ingame/clip_amb_wander" -> 0xDB560D25   not in the map
+"clip_amb_wander.rpf"         -> 0xCE4BCC8F   not in the map
+   ... and three more, all missing
+```
+
+So a clip dictionary is **not** named after the `.rpf` that carries it. The next
+candidates are not guesses: two real `.ycd` filenames were pulled out of these
+archives earlier, `amb_wander@code_human_sack_wander@male_a@walk.ycd` and
+`amb_wander@code_human_wander@male@generic.ycd`, and those are now in the list
+with and without their extension.
+
+Because a hash cannot be walked backwards, a miss costs a whole play session and
+teaches nothing. The probe therefore also writes every pair it walked --
+hash, slot, free flag, and both halves of the streaming-table entry -- to
+`%LOCALAPPDATA%\RDR2.FusionFix\clipstore-map.txt`. Any name list that turns up
+later can be matched against that offline, without the game running.

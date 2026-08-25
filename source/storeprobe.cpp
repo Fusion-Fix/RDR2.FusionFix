@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -145,9 +147,13 @@ std::string hex(const std::uint8_t* bytes, std::size_t count) {
     return out;
 }
 
-// Names worth asking about. The sack fix rewrites a path whose archive is
-// clip_amb_wander.rpf, and a RAGE clip dictionary is normally named after the
-// file that carries it -- but "normally" is the part being tested.
+// Names worth asking about.
+//
+// The first seven were guesses off the archive name and all seven missed, which
+// killed the assumption that a clip dictionary is named after its .rpf. The rest
+// come from two .ycd filenames actually pulled out of those archives, so they are
+// evidence rather than convention -- tried with and without the extension,
+// because which half RAGE hashes is exactly what is unknown.
 const char* const kCandidates[] = {
     "clip_amb_wander",
     "amb_wander",
@@ -156,7 +162,55 @@ const char* const kCandidates[] = {
     "amb_wander_carry",
     "clip_amb_creature",
     "clip_amb_default",
+    "amb_wander@code_human_sack_wander@male_a@walk",
+    "amb_wander@code_human_sack_wander@male_a@walk.ycd",
+    "amb_wander@code_human_sack_wander@male_a",
+    "amb_wander@code_human_sack_wander",
+    "amb_wander@code_human_wander@male@generic",
+    "amb_wander@code_human_wander@male@generic.ycd",
+    "amb_wander@code_human_wander@male",
 };
+
+bool g_dumped = false;
+
+// Every pair, once, to a file of its own.
+//
+// A hash cannot be turned back into a name, so a miss in the candidate list
+// teaches nothing and costs a whole play session. With the table written out,
+// any name list that turns up later can be matched offline instead of guessing
+// again in front of the game.
+void dump_map(const std::vector<Entry>& all, const Store& store, std::uintptr_t table) {
+    if (g_dumped) {
+        return;
+    }
+    g_dumped = true;
+
+    const char* local = std::getenv("LOCALAPPDATA");
+    if (local == nullptr) {
+        return;
+    }
+    const std::string path = std::string(local) + "\\RDR2.FusionFix\\clipstore-map.txt";
+
+    FILE* file = nullptr;
+    if (fopen_s(&file, path.c_str(), "w") != 0 || file == nullptr) {
+        logger::info("store: could not write {}", path);
+        return;
+    }
+    std::fprintf(file, "# ClipStore, base index %u, stride 0x%X\n", store.base_index, store.stride);
+    std::fprintf(file, "# hash\tslot\tflag\tstream0\tstream1\n");
+    for (const Entry& entry : all) {
+        std::uint8_t bytes[32]{};
+        std::uint8_t flag = 0xFF;
+        read_slot(store, entry.slot, bytes, &flag);
+        std::uint32_t stream[2]{};
+        const bool have =
+            table != 0 && read_stream_entry(table, store.base_index + entry.slot, stream);
+        std::fprintf(file, "%08X\t%d\t%02X\t%08X\t%08X\n", entry.hash, entry.slot, flag,
+                     have ? stream[0] : 0, have ? stream[1] : 0);
+    }
+    std::fclose(file);
+    logger::info("store: wrote {} entries to {}", all.size(), path);
+}
 
 void report(std::uintptr_t module_base, const char* when) {
     Store store{};
@@ -231,6 +285,13 @@ void report(std::uintptr_t module_base, const char* when) {
     if (!read_pointer(module_base + kStreamTable, &table)) {
         table = 0;
     }
+
+    // Every pair, once, to a file of its own.
+    //
+    // A hash cannot be turned back into a name, so a miss here teaches nothing
+    // and costs a whole play session. With the table written out, any name list
+    // that turns up later can be matched offline instead.
+    dump_map(all, store, table);
 
     for (const char* name : kCandidates) {
         const std::uint32_t hash = joaat(name);
