@@ -1040,3 +1040,109 @@ And it no longer reports on a timer. It polls every five seconds and reports onc
 the map is non-empty, because a fixed delay measures how fast the player reaches
 the world rather than anything about the game -- which is exactly how run 2 came
 back empty and cost a session.
+
+## The archive binding, found
+
+Run of 2026-08-25, into a loaded save. The probe now waits for the map instead
+of a clock, and it filled 20 seconds after the plugin loaded.
+
+### The naming convention: the .ycd filename, without its extension
+
+```
+"amb_wander@code_human_sack_wander@male_a@walk"  -> 0xE5C896F0, slot 9584
+"amb_wander@code_human_wander@male@generic"      -> 0xD45DE08B, slot 9567
+```
+
+Both hit. Both spellings *with* `.ycd` missed, as did every shortened form. So a
+clip dictionary is named after the file that carries it, extension stripped --
+which is what was assumed at the very start and then wrongly abandoned when the
+first seven guesses, all built from the `.rpf` name, missed together.
+
+### The slot, completed
+
+`amb_wander@code_human_sack_wander@male_a@walk`, slot 9584:
+
+```
++0x00  0000000000000000   the loaded asset -- null, nothing carrying a sack
++0x08  00000000           reference count
++0x0C  80000000           last-used stamp
++0x10  E5C896F0           the name hash  <-- slot to name, the reverse direction
++0x18  00008000           a size class; the neighbouring dictionary reads 00040000
+```
+
+The hash at `+0x10` matters more than it looks: the map goes hash to slot, and
+this closes the loop back. Any slot can name itself.
+
+### `stream0` is `(image << 16) | fileIndex`
+
+The global table entry is eight bytes. The second word is `0x08000000` plus the
+two-bit state, and across 27,499 dictionaries it took exactly two values --
+**161 resident, 27,338 not**. The first word is the binding, and its shape falls
+out of an OR across every entry:
+
+```
+0x0FFF07FF     bits 0..10   file index within the archive   (max 2047)
+               bits 11..15  never set
+               bits 16..27  the archive                     (max 4095)
+```
+
+Consecutive slots prove it. Reading the neighbourhood of slot 9584 by slot
+number:
+
+```
+9560  083D:0C4     9576  083D:0D4
+9561  083D:0C5     ...
+9566  083D:0CA     9583  083D:0DB
+9567  0CD0:000  <- 9584  083D:0DC   the sack clip
+9568  083D:0CC     
+```
+
+One archive registers a contiguous block, file index climbing in step with the
+slot. Slot 9567 breaks it: the run skips `0CB` and that dictionary is bound to a
+completely different archive, at *its* file index zero.
+
+**That is an archive override, visible in the data.** And its original binding is
+not lost -- the neighbours state it. Slot 9567 should read `083D:0CB`.
+
+### 1,388 clip dictionaries are overridden by a later archive
+
+Counting every slot whose archive differs from both its neighbours', where those
+two agree:
+
+```
+1388 of 27499 dictionaries come from somewhere other than the block they sit in
+ 850 archives contribute to ClipStore at all
+```
+
+The overriding archives are small and their file indices start at zero and stay
+low -- `0CD3:000, 001, 002`, `0D46:000, 001, 004, 006` -- while the base archives
+run to `0x832` with 1,900 dictionaries in one block. That is exactly the shape of
+a patch pack: a handful of changed files, mounted late, rewriting individual
+entries in place.
+
+**Rewriting in place, not adding.** The slot count never moves and no hash is
+ever duplicated. The loser leaves no entry behind -- only the gap in its
+neighbours' file indices.
+
+### What this opens
+
+A closed redirect is one `u32` write. Set `stream0` for a slot back to what its
+neighbours say it should be, after the map fills, and the dictionary comes from
+the base archive instead of the patch -- no path rewriting, no list surgery, no
+mount-time timing. The value does not have to be known in advance or hardcoded:
+it can be derived from the block the slot sits in.
+
+The sack clip is worth noting here. Slot 9584 reads `083D:0DC`, in sequence with
+its neighbours, while `amb_wander@code_human_wander@male@generic` two slots
+earlier is overridden. The shipped path rewrite in `datafiles.cpp` was active
+during this run, so the in-sequence reading is consistent with it working -- but
+consistent is not proof. One run with the redirect switched off would settle both
+that and whether `083D` is the base archive: if slot 9584 moves to a foreign
+image, the whole chain is confirmed end to end.
+
+### And it answers the unmount question
+
+"Can the DLC archives just be switched off" now has a number attached. For clip
+dictionaries alone, 1,388 of them are supplied by a late archive. Unmounting
+those does not fall through to a base version -- it removes the binding, and the
+base file index the block would have used was never registered for that name.
