@@ -1703,3 +1703,59 @@ What survives in the asset as text is binding paths and nothing else. The next
 serious step is the parsed widget structure itself -- what a `UIText` node is
 made of and which field holds its raw value -- and that is a different scale of
 work from anything the sack needed. Parked deliberately, not abandoned.
+
+## Micah's cloth, named at last -- and out of reach for a third reason
+
+A run that included a Micah cutscene mounted the archive, and the sweep named it:
+
+```
+0C57  dlc_patchPack001:/x64/packs/base/models/component_models.rpf
+```
+
+A patch pack, sitting in a solid run of them -- `0C40`..`0C58` is all
+`dlc_patchPack001:`, megadictionaries and motions and then the models. 23,175
+archives were mounted by then and 3,984 of them named.
+
+That looks at first like the sack exactly: a DLC copy winning over a base copy,
+one line in `datafiles.cpp` to point it back. It is not, and the reason is one
+grep:
+
+```
+0B10  dlc_RORAssetPack:/x64/packs/ped_pack/models/component_models.rpf
+0C57  dlc_patchPack001:/x64/packs/base/models/component_models.rpf
+0C6B  dlc_opt001:…      0C6C  dlc_patchPack002:…     0D6E  dlc_patchpack003:…
+0D7C  dlc_patchpack004:…   0DDD  dlc_patchpack005:…  0E35  dlc_row_patchpack005:…
+0E37  dlc_content_extra:…  0E5A  dlc_patchpack006:…  0F28  dlc_patchpack007:…
+0F35  dlc_patchpack008:…   0F3A  dlc_patchpack009:…
+```
+
+**Thirteen copies of `component_models.rpf`, every one of them in a DLC pack, and
+no `platform:` twin at all.** The sack's trick needs a base path to point at, and
+here there is none: the archive exists only as patch layers.
+
+So all three routes are closed, each for its own reason:
+
+| route | why not |
+|---|---|
+| path rewrite, as `datafiles.cpp` does | no `platform:` twin of `component_models.rpf` exists |
+| slot rebind, as the sack proved | ClothStore registers in no blocks, so nothing states the original binding |
+| revert the whole archive | it contributes 146 cloth files alone, and models besides -- the widgets.rpf trap |
+
+### Where the pre-patch files almost certainly are
+
+The base game's cloth for these peds comes from the `metapeds_*` family, and one
+of them is `platform:/packs/base/models/metapeds_cutscene_m_r.rpf` at `0AC5`,
+contributing 30 cloth files. `m_r` is the alphabetical range that contains Micah.
+Before `patchPack001` shipped its `component_models.rpf`, that is where
+`cs_micahbell_ms1_hair_000` will have come from.
+
+Nothing in the store records it, because a name owns one slot and the loser
+leaves no trace. What would settle it is the archive's own table of contents:
+`0AC5` is a mounted packfile object with a vtable, and one of its virtuals --
+`+0x2A0`, seen at `+0x2B44ADC` -- turns a handle into a 256-byte string. If the
+entries of a mounted archive can be enumerated, the file index of the pre-patch
+copy is readable, and then the rebind has the target it lacks.
+
+That is a new subsystem and a fair amount of work, and it is the honest next step
+rather than a fourth guess. Worth it: rschi confirms the hair is visibly wrong in
+the cutscene, so the fix would be worth having.
