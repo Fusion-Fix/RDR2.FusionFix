@@ -1642,3 +1642,64 @@ The last one is the control that decides whether the search has the right shape.
 at all, its hash should be somewhere too. If even that is absent, then hashes are
 not what the literals became and the next guess should be an index into a table
 rather than a value.
+
+## Every mounted archive, by id
+
+```
+image: 4329 archive(s) mounted, 2784 named, highest id 1FFF
+0047  update:/x64/data/ui/widgets.rpf
+083D  platform:/anim/ingame/clip_amb_wander.rpf
+0AC4  platform:/packs/base/models/metapeds_c.rpf
+0AC5  platform:/packs/base/models/metapeds_cutscene_m_r.rpf
+0AC7  platform:/packs/base/models/metapeds_cutscene_a_f.rpf
+0AC8  platform:/packs/base/models/metapeds_cutscene_g_l.rpf
+```
+
+The name is one pointer away at `+0x68` in the packfile object, and the whole
+array is now written to `%LOCALAPPDATA%\RDR2.FusionFixrchives.txt` -- 245 KB
+of id, object and path, so any binding read later can be resolved without the
+game running.
+
+**The method checks out independently.** `083D` was identified as the base
+game's `clip_amb_wander.rpf` by the A/B run, from nothing but a gap in a block
+and a switched ini key. The game now says the same thing in words.
+
+### Micah's archive mounts on demand
+
+`0C57` is empty. So is every id from `0C40` to `0C70` -- that whole region is
+unmounted, while ClothStore is bound to `0C57` for all four of Micah's files. So
+a store can hold a binding to an archive that is not currently mounted, and a
+single sweep at load time cannot name it.
+
+The neighbourhood says what to expect when it does mount:
+
+```
+0ABC..0AC0   update:/x64/packs/base/data/metapeds/…
+0AC1..0AD9   platform:/packs/base/models/metapeds_*
+```
+
+The `update:` and `platform:` copies of the same family already sit side by side.
+If `0C57` turns out to be a DLC or patch twin of one of the `metapeds_cutscene_*`
+archives, then Micah's cloth is **the sack's case**, and the shipped
+`datafiles.cpp` rewrite is the right tool rather than anything new.
+
+Two corrections to the sweep: the cap was `0x2000` and the "highest id 1FFF" it
+reported was that cap rather than the end of the array, so it is now `0x8000`;
+and the enumeration runs on every pass instead of once, because the answer only
+exists while the content that needs the archive is in memory.
+
+### The timer, closed for now
+
+Three shapes tried and three ruled out, each by a control rather than by
+argument:
+
+| where the literal might be | result |
+|---|---|
+| plain text in the asset | absent -- and so are `12:34`, `HUD_SCORE`, `TXT_Message` |
+| a joaat in the asset | absent -- and so is the hash of a string that *is* there as text |
+| behind a pointer, atString style | every pointer followed; two-character coincidences and two savegame variable names, nothing resembling the placeholder |
+
+What survives in the asset as text is binding paths and nothing else. The next
+serious step is the parsed widget structure itself -- what a `UIText` node is
+made of and which field holds its raw value -- and that is a different scale of
+work from anything the sack needed. Parked deliberately, not abandoned.

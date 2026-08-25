@@ -635,7 +635,9 @@ void report_strings_in(std::uintptr_t address, const char* what) {
 // Written out rather than logged: there are thousands of ids, and the useful
 // thing is being able to look one up later without the game running.
 constexpr std::size_t kNameOffset = 0x68;
-constexpr std::uint32_t kMaxImageId = 0x2000;
+// The first enumeration found 4329 archives and reported its highest id as
+// 0x1FFF, which was the old cap rather than the end of the array.
+constexpr std::uint32_t kMaxImageId = 0x8000;
 
 bool read_name(std::uintptr_t object, std::string* out) {
     std::uintptr_t pointer = 0;
@@ -705,6 +707,12 @@ void report_images(std::uintptr_t module_base) {
     }
     logger::info("image: the archive array is at 0x{:016X}", array);
 
+    // Written on every pass, not once.
+    //
+    // 0x0C57 -- the archive all four of Micah's cloth files bind to -- was empty
+    // in the first enumeration, and so was every id from 0x0C40 to 0x0C70. That
+    // region mounts on demand, so a single sweep at load time cannot name it and
+    // the answer only appears while the content that needs it is in memory.
     dump_images(array);
 
     for (std::uint32_t id : kInterestingImages) {
@@ -746,7 +754,6 @@ DWORD WINAPI run(LPVOID parameter) {
         }
     }
     logger::info("store: the map filled after {} s", waited);
-    report_images(module_base);
 
     // Let the load finish, and let rebind::apply go first -- its write lands at
     // +10 s, so reporting at +20 s shows the result rather than racing it.
@@ -755,6 +762,7 @@ DWORD WINAPI run(LPVOID parameter) {
     constexpr const char* kWhen[kPasses] = {"on load", "+60s", "+180s"};
     for (int pass = 0; pass < kPasses; ++pass) {
         Sleep(kAfter[pass] * 1000);
+        report_images(module_base);
         for (std::size_t subject = 0; subject < sizeof(kSubjects) / sizeof(kSubjects[0]);
              ++subject) {
             report(module_base, subject, kWhen[pass]);
