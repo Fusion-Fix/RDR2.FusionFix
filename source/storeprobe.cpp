@@ -325,16 +325,64 @@ void report(std::uintptr_t module_base, const char* when) {
     }
 }
 
+// Is there anything in the map yet?
+//
+// Cheaper than report() and silent, so it can be asked every few seconds. One
+// non-empty bucket is enough -- the walk itself can wait until it is worth doing.
+bool populated(std::uintptr_t module_base) {
+    Store store{};
+    if (!read_store(module_base + kClipStore, &store)) {
+        return false;
+    }
+    if (store.entries == nullptr || store.buckets == nullptr || store.modulus == 0) {
+        return false;
+    }
+    for (std::uint32_t bucket = 0; bucket < store.modulus; ++bucket) {
+        std::uint32_t index = 0;
+        if (!read_bucket(store, bucket, &index)) {
+            return false;
+        }
+        if (index != kNoEntry) {
+            return true;
+        }
+    }
+    return false;
+}
+
 DWORD WINAPI run(LPVOID parameter) {
     const auto module_base = reinterpret_cast<std::uintptr_t>(parameter);
 
-    // Once while the menu is up, once well into a loaded world. The stores fill
-    // as archives mount, and a DLC archive that arrives late is exactly the case
-    // in question.
-    Sleep(45 * 1000);
-    report(module_base, "45s");
-    Sleep(150 * 1000);
-    report(module_base, "195s");
+    // Wait for the map rather than for the clock.
+    //
+    // The first run of this probe reported at a fixed 45 seconds and caught a
+    // full map; the second reported 0 entries at 45 and at 195 seconds, because
+    // that session sat in the main menu. ClipStore is empty there -- it fills
+    // when a save loads. A fixed delay therefore measures the player, not the
+    // game, and costs a session every time it guesses wrong.
+    constexpr int kPollSeconds = 5;
+    constexpr int kGiveUpSeconds = 30 * 60;
+    int waited = 0;
+    while (!populated(module_base)) {
+        Sleep(kPollSeconds * 1000);
+        waited += kPollSeconds;
+        if (waited % 60 == 0) {
+            logger::info("store: still empty after {} s -- waiting for a session to load", waited);
+        }
+        if (waited >= kGiveUpSeconds) {
+            logger::info("store: gave up after {} s with an empty map", waited);
+            return 0;
+        }
+    }
+    logger::info("store: the map filled after {} s", waited);
+
+    // Let the load finish before walking it, then twice more: whether the map
+    // grows while the world streams around you is now the open question.
+    Sleep(10 * 1000);
+    report(module_base, "on load");
+    Sleep(60 * 1000);
+    report(module_base, "+60s");
+    Sleep(120 * 1000);
+    report(module_base, "+180s");
     return 0;
 }
 
@@ -355,7 +403,7 @@ void init(std::uintptr_t module_base) {
             CreateThread(nullptr, 0, run, reinterpret_cast<LPVOID>(module_base), 0, nullptr)) {
         CloseHandle(handle);
     }
-    logger::info("store: reading ClipStore at +0x{:X} in 45 s and again at 195 s", kClipStore);
+    logger::info("store: watching ClipStore at +0x{:X}, reporting once it fills", kClipStore);
 #endif
 }
 

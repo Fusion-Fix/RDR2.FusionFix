@@ -964,9 +964,11 @@ Two of ClipStore's overrides, `+0x2BB8B34` and `+0x2BB5044`, have no function
 defined in the dump. They are reached only through the vtable, so the analyser
 never found them; they need to be created by hand before they read.
 
-### Measured: one slot per name, and the archives collide before the lookup
+### Measured: one slot per name, and the map fills with the session
 
-Run of 2026-08-25, `--with-probes`, read twice from a live game:
+Two runs, `--with-probes`, and it took both to read the first one correctly.
+
+**Run 1, straight into a loaded save** (`SkipMainMenu` on):
 
 ```
 store [45s]:  ClipStore base index 295811, stride 0x20, 10331 bucket(s)
@@ -981,16 +983,31 @@ already won. That closes the hook at `+0x14A6EC` as a way to choose between
 archives. It stays open as a way to point a name at a *different* slot, which is
 a different and smaller trick.
 
-**The map does not grow.** Byte for byte the same count at 45 seconds, with the
-menu up, and at 195 seconds in a loaded world. So ClipStore is built once during
-boot out of the archive tables of contents, and the winner is settled before the
-first frame. That is worth knowing on its own: it makes the decision a boot-time
-one, not a hot-path one -- and boot-time, at mount, is exactly where the shipped
-path rewrite in `datafiles.cpp` already acts. The store layer would not be an
-improvement on it; it would be the same decision made one layer later.
-
 10331 buckets for 27499 entries is a load factor of 2.7 with a longest chain of
 11, so the map is healthy and the walk is trustworthy.
+
+**Run 2, sitting in the main menu** (`SkipMainMenu` off):
+
+```
+store [45s]:  ClipStore base index 295811, stride 0x20, 10331 bucket(s)
+store [45s]:  0 entries, longest chain 0
+store [195s]: 0 entries
+```
+
+Same store, constructed identically, and **empty**. So ClipStore is not built at
+boot out of the archive tables of contents -- it fills when a save loads.
+
+That correction matters, because the first run alone read as "built once at boot,
+never grows" and this document said so. It could not have: both of its samples
+were taken *after* the fill, 45 seconds being long enough to reach the world with
+the menu skipped. What the two identical counts actually show is narrower, and
+still useful: **within a running session the map does not grow**, not while
+riding into a town and out again.
+
+Where that leaves the altitude question: registration happens at session load,
+which is downstream of the mount-time path rewrite `datafiles.cpp` already
+performs, and upstream of anything the player does. It is a single observable
+moment rather than a hot path.
 
 ### All seven name guesses missed
 
@@ -1008,8 +1025,18 @@ archives earlier, `amb_wander@code_human_sack_wander@male_a@walk.ycd` and
 `amb_wander@code_human_wander@male@generic.ycd`, and those are now in the list
 with and without their extension.
 
+Run 2 added a second miss for each, plus seven more built from real `.ycd`
+filenames -- `amb_wander@code_human_sack_wander@male_a@walk` and its neighbours,
+with and without the extension. All fourteen missed, but that run's map was
+empty, so it proves nothing about any of them. They are untested, not refuted.
+
 Because a hash cannot be walked backwards, a miss costs a whole play session and
 teaches nothing. The probe therefore also writes every pair it walked --
 hash, slot, free flag, and both halves of the streaming-table entry -- to
 `%LOCALAPPDATA%\RDR2.FusionFix\clipstore-map.txt`. Any name list that turns up
 later can be matched against that offline, without the game running.
+
+And it no longer reports on a timer. It polls every five seconds and reports once
+the map is non-empty, because a fixed delay measures how fast the player reaches
+the world rather than anything about the game -- which is exactly how run 2 came
+back empty and cost a session.
