@@ -558,7 +558,7 @@ DWORD WINAPI worker(LPVOID) {
     bootflow::init(module.base, config::current().skip_intro, config::current().skip_main_menu,
                    config::current().dump_boot_flow);
 
-    datafiles::init(module.base);
+    datafiles::init(module.base, config::current().datafile_redirects);
 
     // Off while a dump is being taken.
     //
@@ -575,7 +575,7 @@ DWORD WINAPI worker(LPVOID) {
     if (kProbesWhileDumping) {
         parseprobe::init(module.base);
         deviceprobe::init(module.base);
-        storeprobe::init(module.base);
+        storeprobe::init(module.base, config::current().datafile_redirects);
     }
 
     // Both compile to nothing without --with-research-tools. They are scaffolding

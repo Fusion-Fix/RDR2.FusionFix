@@ -25,6 +25,6 @@
 // Compiles to nothing without RDR2FF_PROBES. Reads only.
 namespace storeprobe {
 
-void init(std::uintptr_t module_base);
+void init(std::uintptr_t module_base, bool redirects_active);
 
 }  // namespace storeprobe

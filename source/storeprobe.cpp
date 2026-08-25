@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -171,6 +172,8 @@ const char* const kCandidates[] = {
     "amb_wander@code_human_wander@male",
 };
 
+std::atomic<bool> g_redirects_active{true};
+
 bool g_dumped = false;
 
 // Every pair, once, to a file of its own.
@@ -210,6 +213,54 @@ void dump_map(const std::vector<Entry>& all, const Store& store, std::uintptr_t 
     }
     std::fclose(file);
     logger::info("store: wrote {} entries to {}", all.size(), path);
+}
+
+// The neighbourhood of one dictionary, slot by slot.
+//
+// A block belongs to one archive and its file index climbs in step with the
+// slot number, so an override shows up as a break in the run -- a foreign
+// archive at its own low index, and a gap where the block's index should have
+// been. Printing forty-eight slots either side makes that readable at a glance,
+// and makes an A/B run trivial to compare: with the redirect off, whichever
+// entries move are the ones the redirect was holding.
+void report_block(const Store& store, std::uintptr_t table, const std::vector<Entry>& all,
+                  const char* name, std::uint32_t hash) {
+    std::int32_t centre = -1;
+    for (const Entry& entry : all) {
+        if (entry.hash == hash) {
+            centre = entry.slot;
+            break;
+        }
+    }
+    if (centre < 0) {
+        logger::info("store: no block for \"{}\" -- the name is not in the map", name);
+        return;
+    }
+    if (table == 0) {
+        return;
+    }
+
+    logger::info("store: block around \"{}\", slot {} (redirects {})", name, centre,
+                 g_redirects_active.load(std::memory_order_relaxed) ? "ON" : "OFF");
+
+    const std::int32_t first = centre - 24 < 0 ? 0 : centre - 24;
+    const std::int32_t last = centre + 24;
+    std::uint32_t previous_image = 0xFFFFFFFF;
+    std::uint32_t previous_index = 0;
+    for (std::int32_t slot = first; slot <= last; ++slot) {
+        std::uint32_t stream[2]{};
+        if (!read_stream_entry(table, store.base_index + slot, stream)) {
+            continue;
+        }
+        const std::uint32_t image = stream[0] >> 16;
+        const std::uint32_t index = stream[0] & 0x7FF;
+        const bool breaks_run =
+            previous_image != 0xFFFFFFFF && (image != previous_image || index != previous_index + 1);
+        logger::info("store:   {} slot {:5}  {:04X}:{:03X}{}", slot == centre ? "->" : "  ", slot,
+                     image, index, breaks_run ? "   <-- out of run" : "");
+        previous_image = image;
+        previous_index = index;
+    }
 }
 
 void report(std::uintptr_t module_base, const char* when) {
@@ -323,6 +374,9 @@ void report(std::uintptr_t module_base, const char* when) {
             logger::info("store: \"{}\" -> hash 0x{:08X}, not in the map", name, hash);
         }
     }
+
+    report_block(store, table, all, "amb_wander@code_human_sack_wander@male_a@walk", 0xE5C896F0);
+    report_block(store, table, all, "amb_wander@code_human_wander@male@generic", 0xD45DE08B);
 }
 
 // Is there anything in the map yet?
@@ -388,10 +442,12 @@ DWORD WINAPI run(LPVOID parameter) {
 
 }  // namespace
 
-void init(std::uintptr_t module_base) {
+void init(std::uintptr_t module_base, bool redirects_active) {
 #ifndef RDR2FF_PROBES
     (void)module_base;
+    (void)redirects_active;
 #else
+    g_redirects_active.store(redirects_active, std::memory_order_relaxed);
     const std::string version = mem::main_module_version();
     if (version != kKnownVersion) {
         logger::info("store: RDR2.exe is {} and ClipStore's address is only known for {}"

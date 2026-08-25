@@ -122,6 +122,13 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
                 settings.skip_main_menu = parsed;
                 logger::info("config:   SkipMainMenu = {}", parsed ? "true" : "false");
             }
+        } else if (key == "datafileredirects") {
+            bool parsed = false;
+            if (parse_bool(value, parsed)) {
+                settings.datafile_redirects = parsed;
+                logger::info("config:   DataFileRedirects = {}{}", parsed ? "true" : "false",
+                             parsed ? "" : "   <-- a fix is switched OFF");
+            }
         } else if (key == "dumpbootflow") {
             bool parsed = false;
             if (parse_bool(value, parsed)) {

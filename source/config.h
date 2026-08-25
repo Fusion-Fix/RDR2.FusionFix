@@ -33,6 +33,15 @@ struct Settings {
     bool skip_main_menu = false;
     bool dump_boot_flow = false;
 
+    // Diagnostic: turn the data-file redirects off.
+    //
+    // True is the shipped behaviour and the only one anybody should play with;
+    // this exists so a session can be recorded without them, to see what the
+    // streaming table looks like when the patch archive wins. It is the one
+    // setting here that switches a *fix* off rather than on, which is why it
+    // says so in the log every time it is false.
+    bool datafile_redirects = true;
+
     // Skip the legal screen on startup.
     //
     // Redirects one link in the boot UI flow, in memory, the way the .ymt mods

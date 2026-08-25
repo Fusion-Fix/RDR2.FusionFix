@@ -20,6 +20,6 @@ namespace datafiles {
 
 // No setting guards this. A carry animation that misbehaves is a defect, not a
 // preference, and the fix restores what the base game already ships.
-void init(std::uintptr_t module_base);
+void init(std::uintptr_t module_base, bool enabled);
 
 }  // namespace datafiles

@@ -199,8 +199,13 @@ void resolve_detour(void* content, void* setup) {
 
 }  // namespace
 
-void init(std::uintptr_t module_base) {
+void init(std::uintptr_t module_base, bool enabled) {
     g_redirects.clear();
+    if (!enabled) {
+        logger::info("datafiles: redirects disabled by DataFileRedirects = false"
+                     " -- the sack animation will be the patched one");
+        return;
+    }
     g_redirects.push_back({"dlc_content_extra_platform:/anim/ingame/clip_amb_wander.rpf",
                            "platform:/anim/ingame/clip_amb_wander.rpf",
                            "the base game's sack carry animation stands"});
