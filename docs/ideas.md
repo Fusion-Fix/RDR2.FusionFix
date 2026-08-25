@@ -179,7 +179,7 @@ way, and both were about knowing rather than coding:
   mount after content packs, and only the running game can say which copy is
   last. A file search answers a different question.
 
-## 8. The timer "Message" bug -- measured, and out of reach for now
+## 8. The timer "Message" bug -- the string is not what gets drawn
 
 Suggested by Tomasak, after the sack animation worked. The Nexus mod *Timer
 'Message' Bug Fix* repairs something a Blood Money update broke, and the file is
@@ -192,6 +192,14 @@ resolver this plugin hooks. A full memory dump of every content source in one
 boot contains no mention of it. Nor is there an anchor to work from:
 `countdown_timer`, `widgets` and `data/ui/widgets` do not exist as text anywhere
 in `RDR2.exe`.
+
+**Update, 2026-08-25 night.** The literal was found in memory after all -- three
+searches had missed it only because all three looked in a window measured from
+the loaded asset, and it sits in an allocation of its own. Template, a narrow
+live copy and a wide one were all overwritten while a countdown was on screen,
+and the screen did not change. So the drawn text is not read from a string at
+draw time, and the next step is the parsed widget structure rather than any
+further searching. Full account in [research](research/README.md).
 
 **And the archive cannot be swapped wholesale.** Both copies were extracted and
 compared on 2026-08-23:
