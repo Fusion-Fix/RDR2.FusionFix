@@ -805,3 +805,87 @@ altitude a closed redirect has to work at, and for the first time it is legible.
 
 What is still needed is the store's own interface -- the slot lookup and whatever
 registers a slot when an archive mounts. That is the vtable at `+0x366DBB8`.
+
+### Inside the store: a pool, and a traits singleton
+
+The vtable at `+0x366DBB8` turned out to be worth reading against its base
+class, `+0x366DA40`, rather than on its own. Half of the base entries are one of
+two stubs -- `+0x11CC10` and `+0x141854`, a no-op and a bare `ret` -- so the
+diff shows immediately which twelve of the twenty-four slots ClipStore actually
+implements:
+
+```
+ slot  base           ClipStore
+   0   02b88e84       02b89128     override
+   4   0011cc10       02bb8b34     override
+   7   00eeffd8       02bb1d80     override
+   9   00eec89c       02ba8fcc     override
+  10   00141854       02bab380     override
+  11   0011cc10       00ef3b70     override
+  14   00121940       02b8f3e4     override
+  17   00121940       00ee6d00     override
+  20   00144ed8       02b8a168     override
+  22   001e8cd4       02bb380c     override
+  23   00ef1a44       02bb5044     override
+```
+
+**Most of those overrides are three lines long and forward to `this+0xA0`.**
+Slot 22 is the whole shape:
+
+```c
+void ClipStore_slot22(Store *this, u32 index) {
+    something();
+    (*(*(void ***)(this + 0xA0))[7])(*(void **)(this + 0xA0), index);
+}
+```
+
+And `+0xA0` is not another store. `FUN_7ff76c5c5184`, called at the tail of
+ClipStore's constructor, is a Meyers singleton -- `_Init_thread_header`, one
+static object, an `atexit` -- that parks a pointer to a single global with
+vtable `+0x33BA240` there. So the layout is: **one generic store object per
+asset type, holding a pool of slots, delegating everything type-specific to a
+per-type traits singleton.** The store knows about slots; the traits object
+knows what a clip dictionary is and how to turn bytes into one.
+
+That is the more promising of the two for a redirect. The store answers "which
+slot", but the traits object is where a name becomes data.
+
+### The slot pool, field by field
+
+The sub-object at `store+0x38` is initialised by `+0x2B152F0`, which is five
+assignments and no logic:
+
+```
+store+0x38  P+0x00   the allocator/tag passed in by the caller
+store+0x40  P+0x08   the slot array, null until first grow
+store+0x48  P+0x10   a parallel byte array, one per slot
+store+0x50  P+0x18   u32, 0
+store+0x54  P+0x1c   the stride -- 0x20 for every store seen so far
+store+0x60  P+0x28   flags, masked with 0xC0000000 on construction
+```
+
+Vtable slot 20, ClipStore's `+0x2B8A168`, reads the pool directly and confirms
+what the byte array is for:
+
+```c
+slot = (P.array + index * P.stride) & ~(-(P.flags[index] & 0x80) >> 63);
+++*(int *)(slot + 8);
+```
+
+That mask is a branchless null: if bit `0x80` of the per-slot byte is set, the
+whole pointer collapses to zero before the increment. So **`0x80` marks a free
+slot**, and **a slot's reference count lives at `+0x08`** within its 32 bytes.
+This is `AddRef`.
+
+### What is still missing, and why the vtable cannot give it
+
+The name lookup is not in either vtable. In RAGE it never is -- `GetSlotIndex`
+is an ordinary method, not a virtual one, so no amount of reading vtables will
+turn it up. What the pool map does give us is what to look for: a function that
+walks `P+0x08` in steps of `0x20` while comparing against a joaat hash, with the
+`0x80` free-bit check somewhere in the loop. The hash almost certainly sits at
+slot `+0x00`, since `+0x08` is spoken for.
+
+Two of ClipStore's overrides, `+0x2BB8B34` and `+0x2BB5044`, have no function
+defined in the dump at all. They are reached only through the vtable, so the
+analyser never found them; they need to be created by hand before they read.
