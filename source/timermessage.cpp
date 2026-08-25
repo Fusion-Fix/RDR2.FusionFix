@@ -67,12 +67,35 @@ constexpr std::size_t kLookBack = 0x400;
 // There is no rare string to anchor on here, so the rule is exclusion: a
 // standalone "Message" that is not one of the input hints, found while the
 // countdown widget is resident.
-constexpr const char* kNotThisOne = "fwuiInputMessage";
-constexpr std::size_t kContextAfter = 64;
+// Which one to write to is a difference, not a description.
+//
+// Deciding it from the surrounding bytes went wrong immediately: the first run
+// wrote to something that merely lacked an input-hint marker, seventeen seconds
+// before the widget was even resident. The context of the real one -- a string
+// followed by floats -- is not a signature, it is what one example looked like.
+//
+// What actually identified it was comparing two lists. So that is what this
+// does: one pass while the countdown widget is unloaded records every standalone
+// placeholder in the process, and the pass taken while it is loaded writes only
+// to addresses that were not there before.
+std::vector<std::uintptr_t> g_baseline;
+bool g_have_baseline = false;
+
+bool in_baseline(std::uintptr_t at) {
+    for (std::uintptr_t known : g_baseline) {
+        if (known == at) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // Budgets, so a sweep that finds nothing ends rather than runs.
 constexpr std::size_t kMaxBytes = 8ull * 1024 * 1024 * 1024;
-constexpr DWORD kMaxMilliseconds = 60 * 1000;
+// A pass that stops at 60 seconds covered 3.2 GB of about nine, so the region
+// holding the answer was a matter of luck. Passes are rare now -- one baseline,
+// then one when the widget loads -- so they can afford to finish.
+constexpr DWORD kMaxMilliseconds = 240 * 1000;
 
 // Is the whole region readable? Touching one byte per page answers it, and a
 // region that faults is skipped rather than taking the pass with it.
@@ -237,44 +260,40 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
                 const std::uint8_t c = data[from + k];
                 context.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
             }
-            // Is this one of the input hints?
-            bool input_hint = false;
-            const std::size_t window = j + kContextAfter < size ? kContextAfter : size - j - 1;
-            for (std::size_t k = 0; k + std::strlen(kNotThisOne) < window; ++k) {
-                if (std::memcmp(data + j + k, kNotThisOne, std::strlen(kNotThisOne)) == 0) {
-                    input_hint = true;
-                    break;
-                }
-            }
-            logger::info("timer: \"{}\" at 0x{:016X}  {}{}", kPlaceholder, base + j, context,
-                         input_hint ? "   [input hint]" : "   <-- not a hint");
+            const std::uintptr_t at = base + j;
+            const bool known = g_have_baseline && in_baseline(at);
+            logger::info("timer: \"{}\" at 0x{:016X}  {}{}", kPlaceholder, at, context,
+                         g_have_baseline ? (known ? "   [was there before]" : "   <-- NEW") : "");
             ++seen;
 
-            if (input_hint || !write) {
+            if (!write) {
+                g_baseline.push_back(at);
+                continue;
+            }
+            if (!g_have_baseline || known) {
                 continue;
             }
             ++candidates;
 
             DWORD before = 0;
             const std::size_t span = std::strlen(kPlaceholder) + 1;
-            const bool protection = make_writable(base + j, span, &before);
-            if (!write_guarded(base + j, kReplacement)) {
-                logger::info("timer: writing the live copy at 0x{:016X} failed", base + j);
+            const bool protection = make_writable(at, span, &before);
+            if (!write_guarded(at, kReplacement)) {
+                logger::info("timer: writing 0x{:016X} failed", at);
                 continue;
             }
             if (protection) {
                 DWORD ignored = 0;
-                VirtualProtect(reinterpret_cast<LPVOID>(base + j), span, before, &ignored);
+                VirtualProtect(reinterpret_cast<LPVOID>(at), span, before, &ignored);
             }
             char proof[16]{};
-            if (!copy_guarded(base + j, reinterpret_cast<std::uint8_t*>(proof), sizeof(proof) - 1) ||
+            if (!copy_guarded(at, reinterpret_cast<std::uint8_t*>(proof), sizeof(proof) - 1) ||
                 std::strcmp(proof, kReplacement) != 0) {
-                logger::info("timer: the live copy at 0x{:016X} did not take", base + j);
+                logger::info("timer: the write at 0x{:016X} did not take", at);
                 continue;
             }
             ++blanked;
-            logger::info("timer: the live copy at 0x{:016X} is now \"{}\"", base + j,
-                         kReplacement);
+            logger::info("timer: the new one at 0x{:016X} is now \"{}\"", at, kReplacement);
         }
 
         for (std::size_t i = 1; (i = find_standalone(data, size, i, kAnchor)) != SIZE_MAX; ++i) {
@@ -360,9 +379,22 @@ DWORD WINAPI run(LPVOID) {
     // And it keeps looking after a success. Whether the block is a template that
     // survives or something re-parsed per use is not known, and a placeholder
     // that comes back would otherwise be a mystery rather than a log line.
-    Sleep(10 * 1000);
+    // One baseline while nothing has asked for a countdown, then one when the
+    // widget loads. No cadence: a pass is expensive and there are exactly two
+    // moments worth taking one at.
+    Sleep(20 * 1000);
+    g_baseline.clear();
+    apply(false, nullptr);
+    g_have_baseline = true;
+    logger::info("timer: baseline of {} placeholder(s) recorded -- waiting for the widget",
+                 g_baseline.size());
+
     std::size_t total = 0;
     for (int attempt = 0; attempt < 200; ++attempt) {
+        // Wait to be told, rather than looking on a clock.
+        while (!g_asked.exchange(false, std::memory_order_relaxed)) {
+            Sleep(500);
+        }
         std::size_t candidates = 0;
         const std::size_t blanked = apply(true, &candidates);
         total += blanked;
@@ -371,16 +403,6 @@ DWORD WINAPI run(LPVOID) {
         }
         if (blanked > 0 && total > blanked) {
             logger::info("timer: it came back and was blanked again ({} times now)", total);
-        }
-        // Twenty seconds is a long time when the thing being looked for appears
-        // with the widget and is read the instant it is drawn. The watcher sees
-        // slot 423 go resident within half a second and asks for a pass, which
-        // is the only timing that has a chance of landing in between.
-        for (int waited = 0; waited < 20; ++waited) {
-            if (g_asked.exchange(false, std::memory_order_relaxed)) {
-                break;
-            }
-            Sleep(1000);
         }
     }
     return 0;
