@@ -877,15 +877,89 @@ whole pointer collapses to zero before the increment. So **`0x80` marks a free
 slot**, and **a slot's reference count lives at `+0x08`** within its 32 bytes.
 This is `AddRef`.
 
-### What is still missing, and why the vtable cannot give it
+### Found: the name lookup, and it is virtual after all
 
-The name lookup is not in either vtable. In RAGE it never is -- `GetSlotIndex`
-is an ordinary method, not a virtual one, so no amount of reading vtables will
-turn it up. What the pool map does give us is what to look for: a function that
-walks `P+0x08` in steps of `0x20` while comparing against a joaat hash, with the
-`0x80` free-bit check somewhere in the loop. The hash almost certainly sits at
-slot `+0x00`, since `+0x08` is spoken for.
+The paragraph that used to stand here said the lookup could not be in the
+vtable because in RAGE it is never virtual. That was wrong for this build. It
+is **vtable slot 5, `+0x28`**, it is *not* overridden by ClipStore, and every
+store therefore shares one implementation at `+0x14A6EC`:
+
+```c
+int *GetSlotIndexByHash(Store *this, int *out, u32 hash)
+{
+    u32 e = this->buckets[hash % this->bucketCount];        // +0x80, +0x88
+    int slot = -1;
+    while (e != 0xFFFFFFFF) {
+        Entry *n = &this->entries[e];                       // +0x78, 12 bytes each
+        if (n->hash == hash) { slot = n->slot; break; }
+        e = n->next;
+    }
+    if (slot != -1 && (slotPtr(this, slot) == 0)) slot = -1; // the 0x80 free bit again
+    *out = slot;
+    return out;
+}
+```
+
+A chained hash map: `+0x78` an array of `{u32 hash; s32 slot; u32 next;}`,
+`+0x80` the bucket heads, `+0x88` the modulus. Names never appear -- the store
+speaks joaat and nothing else.
+
+Also wrong above: the vtable does not end at 24 entries, that was where the
+first dump stopped. It runs to at least 44, and slots 30, 31 and 33 are the
+ones the streaming engine calls to ask an asset its size.
+
+### Where "which archive owns this name" actually lives
+
+`+0x9CBF65C` is a nine-line function and it lays out the whole path from a name
+to bytes:
+
+```c
+store->GetSlotIndexByHash(store, &slot, hash);
+if (slot != -1 && (globalTable[store->baseIndex + slot].flags & 3) == 1)
+    return *(void **)slotPtr(store, slot);
+return 0;
+```
+
+Three things fall out of it.
+
+**`store+0x08` is the store's base index into a global streaming table**, not the
+`0xFFFFFFFF` placeholder it looked like in the constructor. `+0x9548504`
+confirms it from the other side: it takes a *global* index, asks a manager at
+`+0x5A85490` which module owns it, and recovers the local index as
+`global - module->baseIndex`.
+
+**The global table is at `+0x5A85400`, eight bytes per asset**, with a two-bit
+state in the u32 at `+4` where `1` means resident. Slot index plus base index
+indexes it. This is the array the whole streaming engine reads -- around thirty
+functions in the `+0x2B3xxxx`..`+0x2B5xxxx` cluster touch it.
+
+**A slot is 32 bytes**: `+0x00` the pointer to the loaded asset, `+0x08` the
+reference count, `+0x0C` a last-used stamp written under a `LOCK` prefix by
+vtable slot 21.
+
+So the honest answer to the question this whole chapter opened with is that the
+store does **not** know which archive owns a name. It knows hash -> slot, and
+the slot holds an asset once something has loaded it. The archive binding lives
+one layer further down, in the other four bytes of that global table entry.
+
+### The lever for a closed redirect
+
+`+0x14A6EC` is the single choke point. One generic function, shared by every
+asset store, taking a hash and returning a slot, called through a vtable slot
+that nobody overrides. Detour it, and "this name resolves to that asset" becomes
+ours to answer -- for clips, textures, drawables, metadata alike, with the
+`this` pointer telling us which store is asking.
+
+What it cannot do on its own is separate two archives that ship the *same*
+dictionary name. Both hash identically, so they share one slot, and the lookup
+never sees the difference; whichever archive bound the slot last has already
+won by then. Whether the sack case is that case is one measurement: hook the
+lookup, log the hash of the clip dictionary and how many map entries carry it.
+If there are two slots, the redirect is a two-line change. If there is one, the
+work moves to the global table entry and its archive binding.
+
+### Leftovers
 
 Two of ClipStore's overrides, `+0x2BB8B34` and `+0x2BB5044`, have no function
-defined in the dump at all. They are reached only through the vtable, so the
-analyser never found them; they need to be created by hand before they read.
+defined in the dump. They are reached only through the vtable, so the analyser
+never found them; they need to be created by hand before they read.
