@@ -457,6 +457,34 @@ worth doing the same way: the audio side is reachable through Windows APIs --
 WASAPI's initialisation carries the format and buffer size -- so it may not need
 a game address at all, like the input lag fix.
 
+## 12. Dead Eye fire rate slowing down the more you shoot
+
+Reported by RecklessGlue540: firing in Dead Eye gets progressively slower the
+longer you keep shooting. They place it at game version 1.14, went looking
+through the files themselves, and found nothing to point at.
+
+**Two details in that report are worth keeping.** First, 1.14 is roughly where
+the PC version came in, so a PC player has never seen the behaviour before the
+change -- there is no "it used to be fine here" to compare against, and a file
+search across PC versions cannot show a difference that predates all of them.
+Second, they recall Red Dead Online getting a fire-rate change around the same
+time, which would make this the familiar shape: a multiplayer balance decision
+landing in shared code and reaching single player.
+
+That last part is a recollection and should be treated as one. It is also
+testable, which is the useful thing about it.
+
+**How it would be approached.** Not by searching files. A rate that degrades with
+continued fire is a value being scaled per shot or per unit of time in Dead Eye,
+so the measurement comes first: time the interval between shots across a long
+Dead Eye burst and see whether it grows, by how much, and whether it resets. A
+curve makes the thing to look for concrete -- a multiplier, a counter, or a
+timer -- where "it feels slower" does not.
+
+Nothing measured yet, and nothing should be claimed until it is. The stutter
+entry above is the example to follow: three mods and a widely repeated
+explanation, and the measurement agreed with none of them.
+
 ## Deliberately not on this list
 
 **The Vulkan + Resizable BAR video memory leak** and **pipeline cache stutter**
