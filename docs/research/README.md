@@ -1805,3 +1805,62 @@ carry and Micah's broken hair.
 
 Which is the argument for the per-asset repair and against the blunt instrument,
 now with numbers behind it.
+
+## The mount loop, which explains every binding this project reads
+
+`+0x2B3DED8` is where an archive's contents enter the streaming table, and it
+settles the format outright:
+
+```c
+count = packfile->vtable[0x280](packfile);
+for (i = 0; i < count; ++i) {
+    imageId = packfile->vtable[0x1D8](packfile);
+    handle  = (imageId << 16) | i;
+    if (!packfile->vtable[0x340](packfile, handle)) {
+        a = packfile->vtable[0x290](packfile, handle);
+        b = packfile->vtable[0x298](packfile, handle);
+        register(&streamTable, ..., handle, ...);
+    }
+}
+```
+
+So a binding is `(image << 16) | i`, and **`i` is nothing more than the entry's
+position in the archive's table of contents**, counted from zero. Every reading
+this project has done -- the blocks, the gaps, the A/B run -- was decoding it
+correctly, and now the code says so rather than the evidence implying it.
+
+Along the way, the packfile interface:
+
+```
++0x1D8   this archive's image id
++0x280   how many entries it has
++0x290   two per-entry values, presumably size and offset
++0x298
++0x2A0   format a name from a handle, into a 256-byte buffer
++0x318   a name or path from a handle
++0x340   a per-entry predicate, true meaning "do not register"
+```
+
+`+0xBFBACB4` is the base constructor for anything that occupies an image slot: it
+stores the id at object `+0x08` as a `u16`, claims the first free slot in the
+array when asked for `-1`, and the array's length lives in `DAT_+0x1C67A6C`.
+
+### What this gives the cloth problem
+
+The rebind lacks one number: the entry index `cs_micahbell_ms1_hair_000` had in
+`platform:/packs/base/models/metapeds_cutscene_m_r.rpf` before `patchPack001`
+took the name. That index is a position in that archive's table of contents, the
+archive is mounted, and `+0x2A0` turns a position into a name.
+
+Enumerating it is therefore a loop of `count` calls -- but they would be **calls
+into the engine**, which nothing in this plugin has done yet. Everything so far
+reads memory or hooks a function and lets the game call itself. A formatting
+function on a mounted archive is about as safe as such a call gets, and it is
+still a different category of risk and wants deciding rather than assuming.
+
+The alternative is to find the table of contents as a structure and read it
+directly. The packfile objects were dumped for four archives and the anchor did
+not fire -- 457 appears nowhere in `0x0047`'s first `0x200` bytes -- so the entry
+count is either further in or not stored as a plain `u32`. What is visible: the
+short name inline at `+0x48`, the full path one pointer away at `+0x68`, and the
+image id at `+0x08`.
