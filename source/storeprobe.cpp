@@ -324,6 +324,52 @@ void search_hash(std::uintptr_t base, const char* text) {
     }
 }
 
+// What the asset points at, rather than what it contains.
+//
+// Neither the characters nor a joaat of them are inside the asset, and the one
+// remaining ordinary explanation is that a string member holds a pointer to a
+// separately allocated buffer -- rage::atString is exactly that shape, and the
+// buffer can be anywhere on the heap. The packfile objects behaved the same way:
+// the archive's name was not in the object, it was one pointer away at +0x68.
+//
+// So: every aligned word in the asset that could be a pointer gets followed once
+// and reported if it lands on a short, printable, null-terminated string.
+void follow_pointers(std::uintptr_t base) {
+    constexpr std::size_t kWindow = 64 * 1024;
+    constexpr std::size_t kStep = 4096;
+    int reported = 0;
+    for (std::size_t offset = 0; offset + kStep <= kWindow && reported < 60; offset += kStep) {
+        std::uint8_t page[kStep]{};
+        if (!copy_guarded(base + offset, page, kStep)) {
+            break;
+        }
+        for (std::size_t i = 0; i + 8 <= kStep && reported < 60; i += 8) {
+            std::uintptr_t candidate = 0;
+            std::memcpy(&candidate, page + i, sizeof(candidate));
+            if (candidate < 0x10000 || candidate > 0x7FFFFFFFFFFF) {
+                continue;
+            }
+            std::uint8_t target[64]{};
+            if (!copy_guarded(candidate, target, sizeof(target))) {
+                continue;
+            }
+            std::size_t length = 0;
+            while (length < sizeof(target) && target[length] >= 0x20 && target[length] < 0x7F) {
+                ++length;
+            }
+            if (length < 2 || length >= sizeof(target) || target[length] != 0) {
+                continue;
+            }
+            logger::info("asset:   +0x{:X} -> \"{}\"", offset + i,
+                         std::string(reinterpret_cast<const char*>(target), length));
+            ++reported;
+        }
+    }
+    if (reported == 0) {
+        logger::info("asset:   nothing in the first 64 KB points at a string");
+    }
+}
+
 void inspect_asset(const Store& store, std::uintptr_t table, const char* name, std::int32_t slot,
                    const char* const* needles) {
     std::uint8_t bytes[32]{};
@@ -353,6 +399,7 @@ void inspect_asset(const Store& store, std::uintptr_t table, const char* name, s
     for (const char* const* cursor = needles; *cursor != nullptr; ++cursor) {
         search_hash(base, *cursor);
     }
+    follow_pointers(base);
 }
 
 void report(std::uintptr_t module_base, std::size_t subject, const char* when) {
@@ -579,6 +626,77 @@ void report_strings_in(std::uintptr_t address, const char* what) {
     }
 }
 
+// Every archive the game has mounted, by id.
+//
+// The name sits at +0x68 in the object, learned from the one pair that was
+// already proven: 0x0047 is update:/x64/data/ui/widgets.rpf, and 457 entries in
+// MetaDataStore is update_4.rpf's file count against the base game's 401.
+//
+// Written out rather than logged: there are thousands of ids, and the useful
+// thing is being able to look one up later without the game running.
+constexpr std::size_t kNameOffset = 0x68;
+constexpr std::uint32_t kMaxImageId = 0x2000;
+
+bool read_name(std::uintptr_t object, std::string* out) {
+    std::uintptr_t pointer = 0;
+    if (!assetstore::read_pointer(object + kNameOffset, &pointer) || pointer < 0x10000) {
+        return false;
+    }
+    std::uint8_t text[128]{};
+    if (!copy_guarded(pointer, text, sizeof(text))) {
+        return false;
+    }
+    std::size_t length = 0;
+    while (length < sizeof(text) && text[length] >= 0x20 && text[length] < 0x7F) {
+        ++length;
+    }
+    if (length < 2 || length >= sizeof(text) || text[length] != 0) {
+        return false;
+    }
+    out->assign(reinterpret_cast<const char*>(text), length);
+    return true;
+}
+
+void dump_images(std::uintptr_t array) {
+    const char* local = std::getenv("LOCALAPPDATA");
+    if (local == nullptr) {
+        return;
+    }
+    const std::string path = std::string(local) + "\\RDR2.FusionFix\\archives.txt";
+    FILE* file = nullptr;
+    if (fopen_s(&file, path.c_str(), "w") != 0 || file == nullptr) {
+        return;
+    }
+    std::fprintf(file, "# id\tobject\tname\n");
+
+    std::uint32_t mounted = 0;
+    std::uint32_t named = 0;
+    std::uint32_t highest = 0;
+    for (std::uint32_t id = 0; id < kMaxImageId; ++id) {
+        std::uintptr_t object = 0;
+        if (!assetstore::read_pointer(array + static_cast<std::uintptr_t>(id) * 8, &object)) {
+            break;
+        }
+        if (object == 0) {
+            continue;
+        }
+        ++mounted;
+        highest = id;
+        std::string name;
+        if (read_name(object, &name)) {
+            ++named;
+            std::fprintf(file, "%04X\t%016llX\t%s\n", id,
+                         static_cast<unsigned long long>(object), name.c_str());
+        } else {
+            std::fprintf(file, "%04X\t%016llX\t?\n", id,
+                         static_cast<unsigned long long>(object));
+        }
+    }
+    std::fclose(file);
+    logger::info("image: {} archive(s) mounted, {} named, highest id {:04X} -- written to {}",
+                 mounted, named, highest, path);
+}
+
 void report_images(std::uintptr_t module_base) {
     std::uintptr_t array = 0;
     if (!assetstore::read_pointer(module_base + kImageArray, &array) || array == 0) {
@@ -586,6 +704,8 @@ void report_images(std::uintptr_t module_base) {
         return;
     }
     logger::info("image: the archive array is at 0x{:016X}", array);
+
+    dump_images(array);
 
     for (std::uint32_t id : kInterestingImages) {
         std::uintptr_t object = 0;
