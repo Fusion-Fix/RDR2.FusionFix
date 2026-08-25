@@ -2113,3 +2113,38 @@ where a marker would have produced an answer.
 The sweep also moved from a minute to fifteen seconds and now keeps looking every
 thirty rather than stopping at the first success, since whether that block is a
 surviving template or something re-parsed per use is still unknown.
+
+### The run that found nothing, which was the useful one
+
+```
+21:55:21   the sweep starts
+21:56:15   timer: nothing to blank yet, attempt 1
+21:56:30   slot 423 goes resident
+21:56:44   the session ends
+```
+
+No anchor at all. Last time the widget went resident at 21:51:24 and the sweep
+found the block nine seconds later; this time the sweep ran before the widget
+loaded and found nothing. **So the block is created when the widget loads.** It
+is not a boot-time leftover, which is the first good news this line of enquiry
+has produced.
+
+It also sharpens what the earlier failure means. That write landed while a
+countdown was on screen and the text did not change. A string read once per frame
+would have changed. So the widget reads it **when it is built** and keeps its own
+copy, and editing the template after the instance exists cannot do anything.
+
+And the sweep took 54 seconds -- a byte-at-a-time comparison over a gigabyte --
+which is far too slow to land between "the widget loaded" and "the countdown is
+up". That is now `memchr` on the first byte, and the pass reports its own
+duration so this cannot be guessed at again.
+
+### The differential
+
+The target is no longer the template but the instance's copy, and the way to find
+an address that appears when a countdown does is to list them all, repeatedly.
+Every pass now logs every standalone `Message` in every private region with its
+surrounding context, and the pass runs every twenty seconds.
+
+Whatever address is absent before a countdown and present during one is the copy
+the widget actually draws from.

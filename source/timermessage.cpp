@@ -86,6 +86,35 @@ bool write_guarded(std::uintptr_t at, const char* text) {
     }
 }
 
+// memchr on the first byte, then compare.
+//
+// The first version called a comparison helper at every offset of every region
+// and took 54 seconds over about a gigabyte -- long enough that it missed the
+// window it was built to catch. This is the same search with the inner loop
+// handed to the C library.
+std::size_t find_standalone(const std::uint8_t* data, std::size_t size, std::size_t from,
+                            const char* text) {
+    const std::size_t length = std::strlen(text);
+    if (size < length + 2) {
+        return SIZE_MAX;
+    }
+    std::size_t i = from < 1 ? 1 : from;
+    while (i + length + 1 <= size) {
+        const auto* hit = static_cast<const std::uint8_t*>(
+            std::memchr(data + i, text[0], size - length - i));
+        if (hit == nullptr) {
+            return SIZE_MAX;
+        }
+        i = static_cast<std::size_t>(hit - data);
+        if (i >= 1 && data[i - 1] == 0 && data[i + length] == 0 &&
+            std::memcmp(data + i, text, length) == 0) {
+            return i;
+        }
+        ++i;
+    }
+    return SIZE_MAX;
+}
+
 bool standalone_at(const std::vector<std::uint8_t>& block, std::size_t offset, const char* text) {
     const std::size_t length = std::strlen(text);
     if (offset == 0 || offset + length + 1 > block.size()) {
@@ -109,6 +138,7 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
     std::size_t scanned = 0;
     std::size_t candidates = 0;
     std::size_t blanked = 0;
+    std::size_t seen = 0;
     std::vector<std::uint8_t> block;
 
     SYSTEM_INFO info{};
@@ -144,11 +174,32 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
         }
         scanned += block.size();
 
-        const std::size_t anchor_length = std::strlen(kAnchor);
-        for (std::size_t i = 1; i + anchor_length + 1 < block.size(); ++i) {
-            if (!standalone_at(block, i, kAnchor)) {
-                continue;
+        // Every standalone placeholder in the region, whether or not it belongs
+        // to this widget.
+        //
+        // The point is no longer only to write. Writing to the template while a
+        // countdown was on screen changed nothing, which says the widget reads
+        // the string once when it is built and keeps its own copy -- so what is
+        // wanted is the address that *appears* when a countdown does. Listing
+        // them all, run after run, is what makes that difference visible.
+        for (std::size_t j = 0; (j = find_standalone(block.data(), block.size(), j,
+                                                     kPlaceholder)) != SIZE_MAX;
+             ++j) {
+            const auto base = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+            const std::size_t from = j >= 40 ? j - 40 : 0;
+            const std::size_t count = j + 48 < block.size() ? j + 48 - from : 0;
+            std::string context;
+            for (std::size_t k = 0; k < count; ++k) {
+                const std::uint8_t c = block[from + k];
+                context.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '.');
             }
+            logger::info("timer: \"{}\" at 0x{:016X}  {}", kPlaceholder, base + j, context);
+            ++seen;
+        }
+
+        for (std::size_t i = 1; (i = find_standalone(block.data(), block.size(), i, kAnchor)) !=
+                                SIZE_MAX;
+             ++i) {
 
             // Walk back to the nearest standalone placeholder.
             const std::size_t from = i > kLookBack ? i - kLookBack : 1;
@@ -201,10 +252,9 @@ std::size_t apply(bool write, std::size_t* candidates_out) {
     if (candidates_out != nullptr) {
         *candidates_out = candidates;
     }
-    if (candidates != 0 || blanked != 0) {
-        logger::info("timer: {} MB scanned, {} candidate(s), {} blanked", scanned / (1024 * 1024),
-                     candidates, blanked);
-    }
+    logger::info("timer: {} MB in {} ms, {} standalone \"{}\", {} anchored, {} written",
+                 scanned / (1024 * 1024), GetTickCount() - started, seen, kPlaceholder, candidates,
+                 blanked);
     return blanked;
 }
 
@@ -220,7 +270,7 @@ DWORD WINAPI run(LPVOID) {
     // And it keeps looking after a success. Whether the block is a template that
     // survives or something re-parsed per use is not known, and a placeholder
     // that comes back would otherwise be a mystery rather than a log line.
-    Sleep(15 * 1000);
+    Sleep(10 * 1000);
     std::size_t total = 0;
     for (int attempt = 0; attempt < 200; ++attempt) {
         std::size_t candidates = 0;
@@ -232,7 +282,7 @@ DWORD WINAPI run(LPVOID) {
         if (blanked > 0 && total > blanked) {
             logger::info("timer: it came back and was blanked again ({} times now)", total);
         }
-        Sleep(30 * 1000);
+        Sleep(20 * 1000);
     }
     return 0;
 }
