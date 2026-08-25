@@ -1146,3 +1146,67 @@ image, the whole chain is confirmed end to end.
 dictionaries alone, 1,388 of them are supplied by a late archive. Unmounting
 those does not fall through to a base version -- it removes the binding, and the
 base file index the block would have used was never registered for that name.
+
+## The A/B run: the chain is closed
+
+Same save, same build, one line of ini apart. `DataFileRedirects = 0` skips the
+data-file rewrite for one session; everything else is identical.
+
+```
+                              redirects ON      redirects OFF
+slot 9583                     083D:0DB          083D:0DB
+slot 9584  the sack clip      083D:0DC          0E47:000   <-- out of run
+slot 9585                     083D:0DD          083D:0DD
+slot 9567  generic            0CD0:000          0CD0:000
+```
+
+With the rewrite off, the sack dictionary is bound to archive `0E47` at its file
+index zero, and the block it sits in skips `0DC`. With the rewrite on, it is
+`083D:0DC`, in sequence with all forty-eight of its neighbours. Nothing else in
+the block moves, and slot 9567 -- an override the plugin does not touch --
+reads the same in both.
+
+So, end to end and no longer inferred:
+
+- **`083D` is the base archive**, `platform:/anim/ingame/clip_amb_wander.rpf`
+- **`0E47` is the patch archive** that replaces the sack clip
+- **`datafiles.cpp` is demonstrably the cause** of the correct binding, not
+  merely consistent with it
+- the whole path holds: name -> joaat -> map -> slot -> streaming entry ->
+  archive and file index
+
+### The fix, measured for collateral
+
+Counting overrides across the entire store, both runs:
+
+```
+redirects OFF   1389 of 27499 dictionaries overridden
+redirects ON    1388
+```
+
+**One.** And image `0E47` supplies exactly one dictionary in the whole game:
+
+```
+slot 9584   hash E5C896F0   0E47:000      total: 1
+```
+
+A one-line redirect moves one entry out of 27,499 and leaves the other 1,388
+overrides exactly where the game put them. That is as narrow as the change could
+possibly be, and it is now a measurement rather than a hope.
+
+### What a store-level fix would look like now
+
+```c
+stream[295811 + 9584] = (0x083D << 16) | 0x0DC;
+```
+
+One `u32`, written after the map fills, and the value derivable from slot 9583
+without knowing any of it in advance. It would need no pack names, no path
+spellings, and no mount-time timing, and the same rule -- *put a slot back on the
+block it broke out of* -- generalises to all 1,389.
+
+That last part is the reason to be careful rather than eager. Most of those
+overrides are the game working as intended; reverting them wholesale would undo
+years of fixes along with the regressions. The value here is that reverting *one*
+is now a targeted, checkable operation, which is exactly what "just unmount the
+DLC archives" was reaching for and could not do.
