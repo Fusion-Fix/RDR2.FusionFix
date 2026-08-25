@@ -699,6 +699,66 @@ void dump_images(std::uintptr_t array) {
                  mounted, named, highest, path);
 }
 
+// The inside of a mounted archive.
+//
+// The rebind needs one thing it cannot get from a store: the file index a name
+// had before a patch pack took it. A store keeps one slot per name and the loser
+// leaves no trace, but the archive that used to own the name is still mounted
+// and still holds its own table of contents.
+//
+// Same anchor trick as twice before: archive 0x0047 is update_4.rpf's
+// widgets.rpf and holds 457 files, a number established from the outside. If a
+// u32 in the packfile object equals 457, that is the entry count -- and whatever
+// pointer sits beside it is the table.
+constexpr std::uint32_t kWidgetsImage = 0x0047;
+constexpr std::uint32_t kWidgetsFiles = 457;
+
+void report_packfile(std::uintptr_t array, std::uint32_t id, const char* note) {
+    std::uintptr_t object = 0;
+    if (!assetstore::read_pointer(array + static_cast<std::uintptr_t>(id) * 8, &object) ||
+        object == 0) {
+        logger::info("toc: {:04X} is not mounted ({})", id, note);
+        return;
+    }
+    std::uint8_t bytes[0x200]{};
+    if (!copy_guarded(object, bytes, sizeof(bytes))) {
+        logger::info("toc: {:04X} at 0x{:016X} could not be read", id, object);
+        return;
+    }
+    std::string name;
+    if (!read_name(object, &name)) {
+        name = "?";
+    }
+    logger::info("toc: {:04X} \"{}\" at 0x{:016X}  ({})", id, name, object, note);
+
+    // Where does the known count sit?
+    for (std::size_t offset = 0; offset + 4 <= sizeof(bytes); offset += 4) {
+        std::uint32_t value = 0;
+        std::memcpy(&value, bytes + offset, sizeof(value));
+        if (value == kWidgetsFiles || (value > 16 && value < 100000 && id != kWidgetsImage &&
+                                       offset >= 0x70 && offset <= 0xC0)) {
+            logger::info("toc:     +0x{:03X} = {} ({:#x})", offset, value, value);
+        }
+    }
+
+    // Four lines of raw object, so a count and the pointer beside it can be seen
+    // together rather than one at a time.
+    for (std::size_t offset = 0x40; offset < 0xE0; offset += 0x20) {
+        logger::info("toc:     +0x{:03X}  {}", offset, hex(bytes + offset, 0x20));
+    }
+}
+
+void report_tocs(std::uintptr_t module_base) {
+    std::uintptr_t array = 0;
+    if (!assetstore::read_pointer(module_base + kImageArray, &array) || array == 0) {
+        return;
+    }
+    report_packfile(array, kWidgetsImage, "the anchor: 457 files");
+    report_packfile(array, 0x0AC5, "metapeds_cutscene_m_r -- where Micah's cloth was");
+    report_packfile(array, 0x0C57, "patchPack001 component_models -- where it is now");
+    report_packfile(array, 0x083D, "clip_amb_wander, the base copy");
+}
+
 void report_images(std::uintptr_t module_base) {
     std::uintptr_t array = 0;
     if (!assetstore::read_pointer(module_base + kImageArray, &array) || array == 0) {
@@ -763,6 +823,7 @@ DWORD WINAPI run(LPVOID parameter) {
     for (int pass = 0; pass < kPasses; ++pass) {
         Sleep(kAfter[pass] * 1000);
         report_images(module_base);
+        report_tocs(module_base);
         for (std::size_t subject = 0; subject < sizeof(kSubjects) / sizeof(kSubjects[0]);
              ++subject) {
             report(module_base, subject, kWhen[pass]);

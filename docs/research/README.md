@@ -1759,3 +1759,49 @@ copy is readable, and then the rebind has the target it lacks.
 That is a new subsystem and a fair amount of work, and it is the honest next step
 rather than a fourth guess. Worth it: rschi confirms the hair is visibly wrong in
 the cutscene, so the fix would be worth having.
+
+## Measured: how much of the game the update layer actually is
+
+Tomasak's suggestion -- switch the DLC archives off, since updates are mostly
+about online -- can now be checked rather than argued about, because there are
+three store maps and 3,984 named archives to check it against.
+
+```
+ClipStore       27499 assets:  base 85%   update  0%   dlc 15%
+MetaDataStore   43436 assets:  base 11%   update 72%   dlc 13%
+ClothStore        467 assets:  base 55%   update  0%   dlc 45%
+```
+
+**Seventy-two per cent of all metadata comes from the update layer**, against
+eleven from the base game. That layer is not an addition to the game, it is most
+of it. Cloth is nearly half DLC.
+
+The premise deserves a fair test on animations, where the online content is at
+least named as such. Splitting the DLC-supplied clip dictionaries by whether
+their archive looks like multiplayer -- an `mp` in the filename, a lobby -- which
+is a heuristic and not a measurement:
+
+```
+4195 dlc clip dictionaries:  942 online-looking, 3253 not  (78% not)
+```
+
+And the largest of the ones that are not:
+
+```
+167  clip_cnv_camp.rpf        [patchPack001]   camp conversations
+132  clip_veh_driveby.rpf     [patchPack002]
+113  clip_mech_skin.rpf       [patchPack001]   skinning animals
+110  clip_mech_cover.rpf      [patchPack002]
+ 69  clip_veh_horseback.rpf   [patchPack002]
+ 63  clip_script_story.rpf    [patchPack001]   story missions
+ 62  clip_amb_camp.rpf        [patchPack001]
+```
+
+So the true part of the idea is that `clip_mp_*` archives exist and are separated
+by name. The untrue part is that they are what the packs mostly carry. Patch
+packs ship story animations, camp conversations, skinning, cover, wagons,
+horseback -- and, twice over in this session's own findings, the broken sack
+carry and Micah's broken hair.
+
+Which is the argument for the per-asset repair and against the blunt instrument,
+now with numbers behind it.
