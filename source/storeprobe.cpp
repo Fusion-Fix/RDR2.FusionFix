@@ -66,11 +66,31 @@ const char* const kMetaNames[] = {
     "core/timer",
 };
 
+// Micah's coat and hair, from Nexus mod 1689.
+//
+// `.yld` is a cloth dictionary, and the names table has a ClothStore next to
+// ClipStore, so this is the same shape as the sack: four files an update
+// replaced, and a mod that puts the pre-patch versions back. If their blocks are
+// broken the way the sack's was, the rebind is four lines and no files.
+//
+// `cs_` marks a cutscene asset, so these may only be resident during the scene
+// they belong to -- but registration happens when the store fills, which is what
+// matters here. Both spellings, because the convention is assumed again.
+const char* const kClothNames[] = {
+    "cs_micahbell_ms1_coat_000",
+    "cs_micahbell_ms1_hair_000",
+    "cs_micahbell_ms1_hair_001",
+    "cs_micahbell_ms1_hair_002",
+    "cs_micahbell_ms1_coat_000.yld",
+};
+
 const Subject kSubjects[] = {
     {"clip", assetstore::kClipStore, "clipstore-map.txt", kClipNames,
      sizeof(kClipNames) / sizeof(kClipNames[0])},
     {"meta", 0x59B3E00, "metadatastore-map.txt", kMetaNames,
      sizeof(kMetaNames) / sizeof(kMetaNames[0])},
+    {"cloth", 0x5A8A810, "clothstore-map.txt", kClothNames,
+     sizeof(kClothNames) / sizeof(kClothNames[0])},
 };
 
 std::atomic<bool> g_redirects_active{true};
