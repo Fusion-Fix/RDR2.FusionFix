@@ -43,7 +43,13 @@ std::atomic<unsigned long long> g_calls{0};
 std::atomic<bool> g_draining{false};
 
 // Everything early, then only what could matter.
-constexpr unsigned long long kFreeLines = 400;
+//
+// 400 was too few to see the archives this now cares about. One run logged 146
+// distinct .rpf paths and stopped before a single DLC pack was mounted:
+// dlc_content_extra appeared five times and patchPack002 not at all, while
+// earlier runs that were allowed to keep going saw 655. The cutscene archives
+// that carry Micah's cloth mount later still.
+constexpr unsigned long long kFreeLines = 2000;
 
 // The packfile device behind widgets.rpf, and its Open.
 //
@@ -120,7 +126,7 @@ void* get_device_detour(char* path, std::uintptr_t a, std::uintptr_t b, std::uin
 // Read here rather than in the detour: the detour copies a string and counts,
 // and dereferencing a freshly returned pointer is not that.
 constexpr std::size_t kDeviceBytes = 0x80;
-constexpr unsigned long long kMaxDevicesDumped = 48;
+constexpr unsigned long long kMaxDevicesDumped = 64;
 std::atomic<unsigned long long> g_dumped{0};
 
 bool copy_guarded(std::uintptr_t from, std::uint8_t* to, std::size_t count) {
