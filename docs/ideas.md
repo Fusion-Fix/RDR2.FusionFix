@@ -344,6 +344,34 @@ The plugin declines that one hook and hands back a handle that looks valid. The
 lag is gone; menus, text entry, alt-tab and the Social Club overlay were all
 checked and behave.
 
+**The explanation circulating for this bug does not survive measurement.** The
+Nexus fix blames `UpdateConnectionState` calling
+`INetworkListManager::GetConnectivity` during keyboard processing. That interface
+really is created, and the call really is slow -- 1.3 to 6.8 milliseconds, which
+is a lot for COM. But hooking slot 13 of its vtable and counting shows it arrives
+on a timer, not on keystrokes:
+
+```
+after 10 s   1 call
+after 20 s   3
+after 30 s   5
+after 40 s   7
+```
+
+Two every ten seconds, evenly, while the player typed an uneven number of keys.
+Keystrokes are never that regular. So the poll is a five-second timer and cannot
+account for lag on every keypress.
+
+**Which resolves a worry rather than raising one.** Declining the hook looked as
+if it might cost Red Dead Online its connectivity notifications, since that is
+the path the Nexus description puts them on. The measurement says the poll runs
+independently of the keyboard hook, so removing the hook takes nothing away from
+it.
+
+What still is not known is *why* the callback is slow enough to stall the system.
+The fix does not depend on knowing: it removes the delivery, and the lag is
+measurably gone.
+
 **Two things worth carrying forward.** The workaround the internet gives for this
 -- run the benchmark once -- unhooks nothing at all, which the log showed
 directly; it treats a symptom that was never removed. And this is the first fix
