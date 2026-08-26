@@ -1680,6 +1680,60 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
         finish(original, "skip-not");
         return;
     }
+    // Refresh a stale value of ours, whichever branch below would have claimed it.
+    //
+    // Ordering bug found on 2026-08-26. The refresh lives at the skip-own site,
+    // and the two skips above it both return -- so a value of ours that came
+    // back through a marked source, or through the root, was passed on at
+    // whatever weight it had been made for. That is precisely what the refresh
+    // exists to prevent, and on those two paths it never ran.
+    //
+    // What it looked like: seventeen camera slots taking 45.2194 -> 34.5709
+    // inside one millisecond, every one decided skip-src, at bar weight 0.5045.
+    // 34.5709 is 45.2194 at the *full* factor, and half a ramp is worth about
+    // five degrees of field of view. rschi reported a jump at that second and at
+    // four others; the log holds nine such events in the session and no others.
+    //
+    // Only the attempt moves. When the factor has not drifted this returns false
+    // and the chain below runs exactly as it did, which is why skip-echo keeps
+    // its re-anchoring and skip-src its bookkeeping.
+    const auto refresh_if_stale = [&]() -> bool {
+        const int hit = ring_match_index(original, false);
+        if (hit < 0 || weight <= 0.0f) {
+            return false;
+        }
+        const float made_with = g_ring_factor[hit].load(std::memory_order_relaxed);
+        if (made_with <= 0.0f) {
+            return false;
+        }
+        const double k = effective_k(weight, g_bar_addr);
+        const double scaled = 1.0 + (k - 1.0) * static_cast<double>(g_strength.load());
+        const double now_factor = framing::blended_factor(scaled, weight);
+        if (std::fabs(now_factor - static_cast<double>(made_with)) <= kFactorDrift) {
+            return false;
+        }
+        const double authored =
+            framing::corrected_vfov_deg(original, 1.0 / static_cast<double>(made_with));
+        float refreshed = static_cast<float>(framing::corrected_vfov_deg(authored, now_factor));
+        refreshed = separate_from_authored(refreshed);
+        refreshed = tag(refreshed);
+        remember_our_output(refreshed, slot == kNoSlot ? -1 : static_cast<int>(slot), now_factor);
+        mark_carries_ours(dst);
+        g_refreshes.fetch_add(1, std::memory_order_relaxed);
+        g_current_ours.store(refreshed, std::memory_order_relaxed);
+        remember_source_output(src, refreshed);
+        remember_frame_output(refreshed);
+        if (slot != kNoSlot) {
+            g_dst_last_ours[slot].store(refreshed, std::memory_order_relaxed);
+        }
+        std::memcpy(reinterpret_cast<void*>(fov_addr), &refreshed, sizeof(refreshed));
+        finish(refreshed, "refresh-own");
+        return true;
+    };
+    if (refresh_if_stale()) {
+        return;
+    }
+
     // The value came out of a structure we wrote into. No float involved.
     if (src_carries_ours) {
         g_src_skips.fetch_add(1, std::memory_order_relaxed);
@@ -1719,6 +1773,13 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
     // with, which recovers the camera value the game authored, and apply the
     // current one. Settled, the two factors are equal and this is a no-op --
     // which is why a cutscene that has finished fading in cannot change.
+    //
+    // **The refresh below is unreachable as of 2026-08-26.** `refresh_if_stale`
+    // above runs the same test earlier and returns on success, so anything
+    // arriving here has already failed it. It is left in place for one more
+    // play session as a check: if a `refresh-own` line ever appears without the
+    // counter above having produced it, the two tests disagree and that is worth
+    // knowing. It should come out once they have been seen to agree.
     if (const int hit = ring_match_index(original, false); hit >= 0) {
         const float made_with = g_ring_factor[hit].load(std::memory_order_relaxed);
         if (weight > 0.0f && made_with > 0.0f) {
