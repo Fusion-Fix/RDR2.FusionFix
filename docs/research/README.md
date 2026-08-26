@@ -2229,3 +2229,64 @@ pass four times slower, and it now stops at its budget with 4 GB of about eight
 searched. One `memchr` for the common first byte, then checking all four
 candidates at each hit, would restore full coverage at the old speed. Worth
 doing before this is ever picked up again, and not worth another run tonight.
+
+## The transition jumps, located
+
+Play session of 2026-08-26, shipping build. rschi reported jumps at five moments:
+one entering a cutscene at 10:34 (plural -- "Sprünge"), and one leaving at each
+of 10:36, 10:41, 10:46 and 10:51.
+
+Asking the log for every step of more than one degree **while a ramp is running**
+returns nine events and nothing else:
+
+```
+10:34:19.728  w 0.2151   46.9362 ->  44.5924   (-2.34)
+10:34:19.799  w 0.2937   43.0602 ->  45.7353   (+2.68)
+10:34:19.869  w 0.3704   44.9160 ->  41.0192   (-3.90)
+10:34:20.587  w 0.9419   29.4827 ->  38.0587   (+8.58)
+10:34:20.863  w 0.9998   37.3534 ->  28.6527   (-8.70)
+10:36:16.056  w 0.4883   45.2526 ->  34.5963  (-10.66)
+10:41:30.137  w 0.8111   41.2829 ->  32.4362   (-8.85)
+10:46:18.780  w 0.4910   45.2194 ->  34.5709  (-10.65)
+10:51:08.517  w 0.4589   45.6110 ->  34.8795  (-10.73)
+```
+
+Five reports, five timestamps, to the second -- and the entry, where he wrote of
+jumps in the plural, is the one that has five of them in a row. The log
+reproduces every observation and produces no others.
+
+### What it is, and what it is not
+
+**It is not the ramp.** The ramp itself is smooth in both directions, in hundredth
+of a degree steps:
+
+```
+w 0.0810  fov 38.5739        w 0.0136  in 49.4379
+w 0.0433  fov 38.9323        w 0.0271  in 49.2614
+w 0.0001  fov 39.3731        w 0.0406  in 49.0816
+```
+
+**It is not the overlay.** The cover stays in `COVER` mode for the entire session
+with `size 1.0` and `pos 0.0`; it never switches at a transition.
+
+**It is the incoming value.** The camera the game hands us jumps by eight to
+eleven degrees while the bars are between 46% and 81% retracted -- the game cuts
+to a different camera in the middle of its own bar animation. Our output between
+those events is continuous; the discontinuity arrives from outside.
+
+One detail beside it is worth keeping: at `10:36:15.708` the per-slot tracker
+starts from `0.0000`, meaning the rendered camera changed identity at the very
+start of the ramp-out, and it changes again mid-ramp. So there are two identity
+changes per exit, not one.
+
+### The question that is still open
+
+Whether this is visible *because of* the correction or merely visible *during* it.
+Both cameras are scaled by the same factor at the same weight, so the proportion
+of the cut should survive unchanged -- which argues that the jump exists in the
+unmodified game too and the bars simply draw the eye to it.
+
+That is an argument, not a measurement, and the measurement is the same shape as
+the one that settled the sack: the same transition with the correction switched
+off, compared frame for frame. Nothing should be changed in the correction until
+that has been done.
