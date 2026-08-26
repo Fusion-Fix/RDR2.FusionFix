@@ -563,6 +563,10 @@ DWORD WINAPI worker(LPVOID) {
 
     datafiles::init(module.base, config::current().datafile_redirects);
 
+    // A shipped fix, and it belongs up here with the others rather than among
+    // the probes it was developed beside.
+    rebind::init(module.base);
+
     // Off while a dump is being taken.
     //
     // MinHook writes an E9 at the start of everything it hooks, and the image
@@ -579,7 +583,6 @@ DWORD WINAPI worker(LPVOID) {
         parseprobe::init(module.base);
         deviceprobe::init(module.base);
         storeprobe::init(module.base, config::current().datafile_redirects);
-        rebind::init(module.base);
         toc::init(module.base);
         timermessage::init();
     }
