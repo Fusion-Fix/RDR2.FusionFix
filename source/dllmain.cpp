@@ -11,6 +11,7 @@
 #include <vector>
 #include <stacktrace>
 
+#include "audioinfo.h"
 #include "bars.h"
 #include "bootflow.h"
 #include "datafiles.h"
@@ -574,6 +575,10 @@ DWORD WINAPI worker(LPVOID) {
     // exactly this: deviceprobe hooks the packfile Open, which is the one
     // function the dump was taken to read. A hook and a dump of the same
     // function are mutually exclusive.
+    // Four lines about the sound device, for a question that only two sessions
+    // apart can answer. Passive, and it comes out once it has.
+    audioinfo::init();
+
     inputlag::init();
     memwatch::init();
     hitch::init();

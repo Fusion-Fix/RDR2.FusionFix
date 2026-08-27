@@ -460,10 +460,29 @@ behaves differently: a device format, a buffer size, an audio endpoint picked
 from whatever was default at launch. It is not load-dependent, or it would come
 and go.
 
-Nothing measured yet. Worth an hour when the current threads are finished, and
-worth doing the same way: the audio side is reachable through Windows APIs --
-WASAPI's initialisation carries the format and buffer size -- so it may not need
-a game address at all, like the input lag fix.
+**And it starts in the menu.** Confirmed on 2026-08-26: when a session is going
+to crackle, it crackles from the menu onwards. That removes the one confound
+worth worrying about -- there is no load in the menu, so it cannot be the frame
+hitches heard from the other side.
+
+**Step one is measurement and needs no hook.** `audioinfo` asks Windows, not the
+game: which render endpoint is default, its id, its mix format, and the default
+and minimum device periods it will grant, plus the names of every active
+endpoint. Two sessions with a note on whether they crackled make that a
+comparison instead of an impression, and if the numbers differ the cause is
+found without touching the game at all. It ships, because the comparison then
+collects itself during ordinary play.
+
+**Step two, if the Windows side agrees between a good run and a bad one:** the
+question moves to what the game asks for. RAGE uses XAudio2 over WASAPI, and
+`IAudioClient::Initialize` carries the share mode, the requested buffer duration
+and the format, with `GetBufferSize` reporting what was actually granted. Same
+method, one layer down.
+
+**Step three, if it is the buffer:** raise the requested duration before the game
+asks for a short one. That is setting an input rather than overriding a result,
+which is the same shape as the sack fix and the safe half of what this plugin
+does.
 
 ## 12. Dead Eye fire rate slowing down the more you shoot
 

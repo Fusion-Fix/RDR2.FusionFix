@@ -190,4 +190,4 @@ project "scanner_test"
       "source/hunt.cpp",
    }
 
-   links { "version", "psapi" }
+   links { "version", "psapi", "ole32" }
