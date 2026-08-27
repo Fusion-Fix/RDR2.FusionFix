@@ -1169,6 +1169,8 @@ DWORD WINAPI worker(LPVOID) {
                     logger::info("--- the cutscene just ended (the counts that matter) ---");
                     logger::info("recognised by source: {}   second writes: {}   nudged: {}",
                                  fov::src_skips(), fov::second_writes(), fov::separations());
+                    logger::info("stale values refreshed: {}   of those at assumed full strength: {}",
+                                 fov::refreshes(), fov::assumed_full());
                     uibox::report(module.base);
                     overlay::report(module.base);
                 }

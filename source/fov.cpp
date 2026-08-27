@@ -336,6 +336,11 @@ bool carries_tag(float value) {
 //
 // 32 entries still cover a good half second of propagation at the current write
 // rate, and cut the number of values that can collide by eight.
+// How often a refresh had to assume full strength because the ring had
+// forgotten the value. Reported with the other counters: if this is zero and the
+// jumps are still there, the tag is not travelling and the rule is not the fix.
+std::atomic<unsigned long long> g_assumed_full{0};
+
 constexpr std::size_t kOutputRing = 32;
 std::atomic<std::uint32_t> g_our_outputs[kOutputRing]{};
 std::atomic<std::size_t> g_output_next{0};
@@ -1698,22 +1703,48 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
     // and the chain below runs exactly as it did, which is why skip-echo keeps
     // its re-anchoring and skip-src its bookkeeping.
     const auto refresh_if_stale = [&]() -> bool {
-        const int hit = ring_match_index(original, false);
-        if (hit < 0 || weight <= 0.0f) {
-            return false;
-        }
-        const float made_with = g_ring_factor[hit].load(std::memory_order_relaxed);
-        if (made_with <= 0.0f) {
+        if (weight <= 0.0f) {
             return false;
         }
         const double k = effective_k(weight, g_bar_addr);
         const double scaled = 1.0 + (k - 1.0) * static_cast<double>(g_strength.load());
         const double now_factor = framing::blended_factor(scaled, weight);
-        if (std::fabs(now_factor - static_cast<double>(made_with)) <= kFactorDrift) {
+
+        // Which factor was this value made with?
+        //
+        // The ring answers that for anything recent, and only for that: it holds
+        // 32 entries and the camera states are written about twenty times a
+        // frame, so it remembers under two frames. Measured on 2026-08-27, the
+        // values that come back are far older than that -- three reported jumps,
+        // 31.2244 -> 23.6141 among them, and every one is the incoming value at
+        // the *full* factor to within half a per cent. A value made at full
+        // strength comes from the settled part of the cutscene, hundreds of
+        // frames back, and the ring cannot possibly still hold it.
+        //
+        // Enlarging the ring is the obvious answer and the wrong one: a bigger
+        // ring matched against a 1e-5 tolerance is more chances for a game value
+        // to be mistaken for ours, and that mistake is what the single-frame
+        // flash was.
+        //
+        // The tag is the way through. It is eight bits of the mantissa set to a
+        // fixed pattern, it travels with the value, and it does not age. So when
+        // the ring has forgotten a value that still carries our tag *and* came
+        // out of a structure we had marked, both pieces of evidence agree it is
+        // ours, and full strength is what it must have been made at.
+        double made_with = 0.0;
+        if (const int hit = ring_match_index(original, false); hit >= 0) {
+            made_with = static_cast<double>(g_ring_factor[hit].load(std::memory_order_relaxed));
+        } else if (carries_tag(original) && src_carries_ours) {
+            made_with = scaled;
+            g_assumed_full.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (made_with <= 0.0) {
             return false;
         }
-        const double authored =
-            framing::corrected_vfov_deg(original, 1.0 / static_cast<double>(made_with));
+        if (std::fabs(now_factor - made_with) <= kFactorDrift) {
+            return false;
+        }
+        const double authored = framing::corrected_vfov_deg(original, 1.0 / made_with);
         float refreshed = static_cast<float>(framing::corrected_vfov_deg(authored, now_factor));
         refreshed = separate_from_authored(refreshed);
         refreshed = tag(refreshed);
@@ -2620,6 +2651,10 @@ unsigned long long separations() { return g_separations.load(std::memory_order_r
 unsigned long long second_writes() { return g_second_writes.load(std::memory_order_relaxed); }
 
 unsigned long long src_skips() { return g_src_skips.load(std::memory_order_relaxed); }
+
+unsigned long long refreshes() { return g_refreshes.load(std::memory_order_relaxed); }
+
+unsigned long long assumed_full() { return g_assumed_full.load(std::memory_order_relaxed); }
 
 std::uintptr_t chain_root() { return g_chain_root.load(std::memory_order_relaxed); }
 

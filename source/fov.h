@@ -152,6 +152,12 @@ void report_destinations(std::uintptr_t module_base);
 // what they were. Each one is a float comparison that did not have to be made.
 [[nodiscard]] unsigned long long src_skips();
 
+// How many stale values of ours were put back on the current factor, and how
+// many of those had to assume full strength because the ring had forgotten them.
+// The second number is the one that says whether the 2026-08-27 rule is working.
+[[nodiscard]] unsigned long long refreshes();
+[[nodiscard]] unsigned long long assumed_full();
+
 // The address the corrected camera values come out of: the root of the copy
 // chain, and the one structure the provenance mark can never cover. Known only
 // at runtime, so it is captured as corrections happen. 0 until the first one.
