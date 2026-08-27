@@ -108,6 +108,25 @@ const char* const kMetaNeedles[] = {
     nullptr,
 };
 
+// The player's bandolier, from Nexus mod 982.
+//
+// `.yed` is an expression dictionary and the store is `ExprDictStore`, whose
+// instance sits at +0x5AD9CF0 -- found from the dump with the same four steps as
+// the others: the LEA that loads the name string, the constructor prologue in
+// front of it, the one E8 that targets it, the lea rcx before that call.
+//
+// The mod names both copies, which is what makes this worth a run: the update's
+// at update_4.rpf/x64/anim/expressions.rpf and the base game's at
+// anim_0.rpf/anim/expressions.rpf. Whether that makes it the sack's case or the
+// timer's depends on something the archive list already hints at -- only the
+// update copy of expressions.rpf is mounted -- and that hint needs confirming
+// against the binding rather than trusting.
+const char* const kExprNames[] = {
+    "component_player_bandolier",
+    "component_player_bandolier.yed",
+    "expressions/component_player_bandolier",
+};
+
 const Subject kSubjects[] = {
     {"clip", assetstore::kClipStore, "clipstore-map.txt", kClipNames,
      sizeof(kClipNames) / sizeof(kClipNames[0]), nullptr},
@@ -115,6 +134,8 @@ const Subject kSubjects[] = {
      sizeof(kMetaNames) / sizeof(kMetaNames[0]), kMetaNeedles},
     {"cloth", 0x5A8A810, "clothstore-map.txt", kClothNames,
      sizeof(kClothNames) / sizeof(kClothNames[0]), nullptr},
+    {"expr", 0x5AD9CF0, "exprstore-map.txt", kExprNames,
+     sizeof(kExprNames) / sizeof(kExprNames[0]), nullptr},
 };
 
 std::atomic<bool> g_redirects_active{true};

@@ -589,7 +589,10 @@ DWORD WINAPI worker(LPVOID) {
         deviceprobe::init(module.base);
         storeprobe::init(module.base, config::current().datafile_redirects);
         toc::init(module.base);
-        timermessage::init();
+        // Parked. Every shape of the string was overwritten while a countdown
+        // was on screen and none of it reached the picture, so its sweeps are
+        // four minutes of nothing. Left compiled, not started.
+        // timermessage::init();
     }
 
     // Both compile to nothing without --with-research-tools. They are scaffolding
