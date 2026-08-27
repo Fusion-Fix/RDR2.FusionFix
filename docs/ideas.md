@@ -473,6 +473,18 @@ comparison instead of an impression, and if the numbers differ the cause is
 found without touching the game at all. It ships, because the comparison then
 collects itself during ordinary play.
 
+### The readings, one line per session
+
+| session | crackled | endpoint | mix | period default / minimum |
+|---|---|---|---|---|
+| 2026-08-27 11:31 | no | Lautsprecher (ASUS Xonar Essence STX) | 48000 Hz, 2 ch, 32 bit float | 10.00 ms / 3.00 ms |
+
+Two active endpoints on this machine, the speakers and an S/PDIF pass-through,
+which is worth noting: a session that crackled because the pass-through had
+become default would show up in this table and nowhere else.
+
+One row proves nothing. The table earns its keep at the first row that says yes.
+
 **Step two, if the Windows side agrees between a good run and a bad one:** the
 question moves to what the game asks for. RAGE uses XAudio2 over WASAPI, and
 `IAudioClient::Initialize` carries the share mode, the requested buffer duration
