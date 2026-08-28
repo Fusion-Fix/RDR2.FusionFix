@@ -651,6 +651,20 @@ slot 2282  now 0C18:002  -> base would be 0830:048
 
 So the mechanism is ready. What is missing is only *which of the seventy-one*.
 
+### Settled: no twin, and rschi was at camp for it
+
+Run of 2026-08-28. The serving spoon and its broken animation were on screen
+during the session, so the camp scenes were mounted -- and `archives.txt` still
+lists exactly one:
+
+```
+0804  platform:/anim/animscenes/scenario@amb_camp.rpf
+```
+
+No twin in any layer, with the scene demonstrably in use. So the doubt recorded
+below is answered: this is the second kind, the base file itself was replaced,
+and neither mechanism here can reach it. Closed.
+
 ### The mod names it, and the name changes the diagnosis
 
 *Serving Spoon Fix* by iAbokai ships exactly one asset, through LML:

@@ -1732,17 +1732,28 @@ void detour(std::uintptr_t dst, std::uintptr_t src) {
         // out of a structure we had marked, both pieces of evidence agree it is
         // ours, and full strength is what it must have been made at.
         double made_with = 0.0;
+        bool assumed = false;
         if (const int hit = ring_match_index(original, false); hit >= 0) {
             made_with = static_cast<double>(g_ring_factor[hit].load(std::memory_order_relaxed));
         } else if (carries_tag(original) && src_carries_ours) {
             made_with = scaled;
-            g_assumed_full.fetch_add(1, std::memory_order_relaxed);
+            assumed = true;
         }
         if (made_with <= 0.0) {
             return false;
         }
         if (std::fabs(now_factor - made_with) <= kFactorDrift) {
             return false;
+        }
+        // Counted here and not above.
+        //
+        // The first version incremented where the assumption is made, which is
+        // before the drift check -- so it counted candidates, not refreshes, and
+        // a session reported 30,450 of them against 40 actual refreshes. A
+        // number that large next to a number that small is not a measurement,
+        // it is a mislabelled one.
+        if (assumed) {
+            g_assumed_full.fetch_add(1, std::memory_order_relaxed);
         }
         const double authored = framing::corrected_vfov_deg(original, 1.0 / made_with);
         float refreshed = static_cast<float>(framing::corrected_vfov_deg(authored, now_factor));

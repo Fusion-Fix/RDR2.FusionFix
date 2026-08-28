@@ -49,6 +49,9 @@ std::atomic<bool> g_log_paths{false};
 struct Substitution {
     const char* from;
     const char* to;
+
+    // Fire only the first time this path is seen.
+    bool once = false;
 };
 
 constexpr Substitution kIntroSubstitutions[] = {
@@ -80,20 +83,48 @@ constexpr Substitution kIntroSubstitutions[] = {
 // inside `sp_menu`. Seen from the node that asks for `sp_menu`, the target is
 // therefore one level further down. The dotted paths agree: `^.^.x.y.z.w` goes
 // up two and down four, `set_feedback_context.from_...` goes down two.
+// Once, and only on the way in.
+//
+// rschi, 2026-08-28: leaving a game back to the main menu skipped it again, so
+// there was no way back to the menu at all. The substitution fired every time
+// `sp_menu` was parsed, and the boot flow parses it whenever the menu is
+// entered -- not only at startup.
+//
+// "Skip the main menu" means the one at startup. Returning to it is a thing the
+// player asked for, and a fix that overrides a deliberate action is not a fix.
 constexpr Substitution kMenuSubstitutions[] = {
-    {"sp_menu", "sp_menu.launch_sp"},
+    {"sp_menu", "sp_menu.launch_sp", true},
 };
 
 // What is actually active, assembled from the settings.
 std::vector<Substitution> g_substitutions;
 
+// Which one-shot substitutions have already fired.
+std::atomic<unsigned> g_fired{0};
+
+bool already_fired(std::size_t index) {
+    return (g_fired.load(std::memory_order_relaxed) & (1u << index)) != 0;
+}
+
+void mark_fired(std::size_t index) {
+    g_fired.fetch_or(1u << index, std::memory_order_relaxed);
+}
+
 void parse_detour(void* out, const char* path) {
     if (path != nullptr) {
         __try {
             {
-                for (const auto& s : g_substitutions) {
+                for (std::size_t i = 0; i < g_substitutions.size() && i < 32; ++i) {
+                    const auto& s = g_substitutions[i];
                     if (std::strcmp(path, s.from) != 0) {
                         continue;
+                    }
+                    if (s.once && already_fired(i)) {
+                        logger::info("intro: \"{}\" seen again -- leaving it alone", s.from);
+                        break;
+                    }
+                    if (s.once) {
+                        mark_fired(i);
                     }
                     logger::info("intro: \"{}\" -> \"{}\"", s.from, s.to);
                     g_original(out, s.to);
