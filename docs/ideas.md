@@ -621,6 +621,49 @@ replaced in that archive, by name.
 Opening `dlc_patchPack001/x64/anim/ingame/clip_mech_inventory.rpf` in OpenIV and
 reading the names is the next step, and it does not need the game running.
 
+## 16. The serving spoon -- the sack's shape, and one small thing missing
+
+From Fredster_a's list, and confirmed by others: since a patch, Arthur drops the
+serving spoon after taking stew, where the 1.0 release had him put it back on the
+rack. *Serving Spoon Fix* (Nexus 2206) restores it, and it sits beside *Corn Sack
+Fix* in the same search results -- the mod this project's first data-file
+redirect was modelled on.
+
+**The structure is the sack's, and this time it was checked before being
+claimed.** Camp animations live in `clip_amb_camp.rpf`, which exists four times:
+
+```
+0830  platform:            1675 dictionaries
+0C18  dlc_patchPack001:      62 overridden
+0D98  dlc_patchpack004:       8
+0DE0  dlc_patchpack005:       3
+```
+
+Seventy-three overrides, and **seventy-one of them have a recoverable base
+index** -- their two neighbours bracket exactly one missing index of `0830`, which
+is the same evidence that gave Micah's cloth its target:
+
+```
+slot 2252  now 0C18:000  -> base would be 0830:02A
+slot 2257  now 0C18:001  -> base would be 0830:02F
+slot 2282  now 0C18:002  -> base would be 0830:048
+```
+
+So the mechanism is ready. What is missing is only *which of the seventy-one*.
+
+### The cheap way to name them, which is not guessing
+
+Guessing has now missed on three separate hunts, so it is worth writing down what
+replaces it. The patch pack's indices run without gaps -- `0C18:000` through
+`0C18:03D` -- which means its archive holds those 62 dictionaries **in that
+order**. A file listing of
+`dlc_patchPack001/x64/anim/ingame/clip_amb_camp.rpf` therefore maps name to index
+by position alone, and index to slot is already in the table above.
+
+Sixty-two names, read once, name every dictionary that pack overrode. The same
+trick works for any other archive in the same shape, which is most of them: 379
+of the 740 mounted anim archives exist in more than one pack.
+
 ## 13. A community list, triaged against what this plugin can actually do
 
 Posted by Fredster_a and passed on by rschi on 2026-08-27. Nineteen items off the
