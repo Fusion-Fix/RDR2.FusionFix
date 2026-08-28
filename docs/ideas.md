@@ -546,12 +546,50 @@ Not started. An ini key, a target, and a decision about where to sleep.
 ## 15. The meat-eating animation -- structure mapped, the name still missing
 
 From Fredster_a's list: since 1.00 the unique animations for eating meat do not
-play and Arthur uses the candy one instead. That is the corn sack's shape in one
-sentence, so the first questions are the same ones and three of them are already
-answered offline, from the maps this plugin has already written.
+play and Arthur uses the candy one instead.
 
-**Eating from the satchel lives in `clip_mech_inventory.rpf`, and it exists seven
-times over:**
+**It reads like the corn sack and it is not.** *Catalogue Improvements* by
+iAbokai and Suika restores it, and its author describes the defect exactly --
+cooked meats play the same short animation as candy, where 1.00 had a longer one
+where the food is visibly chewed. Reading that mod settles what kind of fix it
+is, and the answer is: not ours.
+
+```
+2328 files:  1562 .ydd   537 .ytd   85 .yld   22 .ymt
+               8 .yas     8 .xml     4 .asi    3 .yed
+```
+
+**Not one `.ycd`.** No clip dictionary is replaced anywhere in the mod, so the
+animation is not broken -- the *choice* of animation is. The eight `.yas` are
+cutscene anim scenes for John's epilogue missions and nothing to do with food.
+
+Where it is not, checked rather than assumed: `shop_items.ymt` ships with the
+author's own readable XML beside it and is wardrobe from end to end, drawables
+and tints, 8,467 items and no consumables. `expression_sets.xml` matches "eat"
+only inside "Weathers". The four `.asi` carry no such strings at all. And none of
+`catalog_sp`, `shop_items`, `quickselectitems`, `scriptpardata`, `settings_main`
+or `pickups` is in MetaDataStore's 43,436 names under any obvious spelling.
+
+So it is in one of the binary PSO `.ymt` files -- `catalog_sp.ymt` at 13.7 MB
+being the obvious candidate -- whose field names are hashed exactly like RPF8's,
+which is why nothing readable turned up.
+
+**What that means for this plugin.** The pre-patch behaviour is not a file
+sitting in the installation waiting to be pointed at, the way the sack's was. It
+is data the mod authors reconstructed, delivered through LML. Both of this
+plugin's mechanisms need something already present and already mounted, and
+neither applies.
+
+**If it is picked up again**, the next step is naming the file rather than
+guessing at it: extract the game's own `catalog_sp.ymt` and diff it against the
+mod's. That says which file carries the change, and only then is it worth asking
+whether a base twin of it is mounted.
+
+### The archive survey, which still stands on its own
+
+Done before the mod was read, and worth keeping even though it turned out to be
+the wrong tree: eating from the satchel lives in `clip_mech_inventory.rpf`, and
+that archive exists seven times over.
 
 ```
 085B  platform:                          464 dictionaries
