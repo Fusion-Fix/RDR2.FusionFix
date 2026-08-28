@@ -2290,3 +2290,50 @@ That is an argument, not a measurement, and the measurement is the same shape as
 the one that settled the sack: the same transition with the correction switched
 off, compared frame for frame. Nothing should be changed in the correction until
 that has been done.
+
+## The entry alternation, and a correction to my own reading of it
+
+Run of 2026-08-28, with the refresh rule in. rschi reported jumps entering a
+cutscene at 23:11 and leaving one at 23:12, and something at 22:49 under the
+manual cinematic camera.
+
+**The exits are quiet.** The standard query -- steps over a degree while a ramp
+runs -- returns nothing at either 23:11 or 23:12, where the previous session had
+one at every reported time. His own words agree: normal cutscenes seemed better.
+
+**What is at 23:11 is not a ramp fault.** Slot 25 alternates every ten
+milliseconds at full weight:
+
+```
+23:11:00.560  slot 25  in 51.2820 -> 30.3153
+23:11:00.571  slot 25  in 30.3153 -> 51.2820
+23:11:00.571  slot 25  in 51.2820 -> 30.3153
+```
+
+I first read `30.3153` as our own value corrected twice. It is not, and the frame
+before says so:
+
+```
+23:10:59.312  CUT  slot 6  in 40.0000 -> 30.3516  decision CORRECT
+```
+
+`30.3153` is the correct correction of an authored `40.0000`. So the alternation
+is two *different cameras* landing in the same slot -- one authored at 51.2820,
+one at 40.0000 -- each corrected faithfully to 39.32 and 30.32. The nine degrees
+that swing back and forth are two real camera states, not one value mishandled.
+
+Which matters for whether it is ours at all: in the unmodified game the same
+alternation would run between 51.28 and 40.0, a swing of 11.3 degrees. Corrected,
+it is 9.0. The correction makes it slightly smaller, not larger.
+
+**And `skip-2nd` is right not to catch it.** That rule requires the second write
+to *be* our own value coming back, a condition added on 2026-08-21 after waving
+a genuinely different camera through cost a frame. Two real cameras are not that
+case. Its comment also names the 22:49 symptom exactly -- the manual cinematic
+camera flickering right after its cut.
+
+**Nothing is being changed in `fov.cpp` for this.** The refresh rule is still
+under evaluation and appears to have worked; a second change on top of it would
+mean the next session cannot say which one did what. That is how the timer
+investigation lost four runs, and it is not worth repeating for a symptom whose
+cause is not yet established as ours.
