@@ -524,6 +524,65 @@ Nothing measured yet, and nothing should be claimed until it is. The stutter
 entry above is the example to follow: three mods and a widely repeated
 explanation, and the measurement agreed with none of them.
 
+## 14. A frame rate limiter in the ini
+
+Requested by rschi on 2026-08-27, after the one in `GTAIV.EFLC.FusionFix`.
+
+**Why it belongs here rather than in a general-purpose tool.** An external
+limiter caps frames from outside and knows nothing about what the game is doing;
+one inside the process can cap where the game itself decides to present, which is
+the difference between a smooth cap and a cap that fights the game's own pacing.
+The GTA IV fix does it that way, so the shape is known and does not have to be
+invented.
+
+**And it touches something already measured.** Fredster_a's list opens with
+"capping the framerate causes flickering visual glitches", so a limiter here has
+to be tested against exactly that -- if the game's own cap causes it, an
+external one may too, and ours would have to not. The frame timing this plugin
+already records is what would show it.
+
+Not started. An ini key, a target, and a decision about where to sleep.
+
+## 15. The meat-eating animation -- structure mapped, the name still missing
+
+From Fredster_a's list: since 1.00 the unique animations for eating meat do not
+play and Arthur uses the candy one instead. That is the corn sack's shape in one
+sentence, so the first questions are the same ones and three of them are already
+answered offline, from the maps this plugin has already written.
+
+**Eating from the satchel lives in `clip_mech_inventory.rpf`, and it exists seven
+times over:**
+
+```
+085B  platform:                          464 dictionaries
+0C22  dlc_patchPack001:                   26 overridden
+0CDE  dlc_patchPack002:                   12
+0D53  dlc_patchpack003:                   31
+0D9E  dlc_patchpack004:                    2
+0DE7  dlc_patchpack005:                    1
+0F19  dlc_patchpack007:                    1
+```
+
+Seventy-three of the base archive's dictionaries are overridden by patch packs.
+The animation in question is very probably one of them, and if it is, the fix is
+the sack's: one line pointing the name back at `085B`.
+
+**The naming convention is confirmed and the name is not.** Brute-forcing 3,920
+candidate names against the 27,499 hashes in `clipstore-map.txt` found exactly
+two, `mech_inventory@item` and `mech_inventory@herb`, and neither is overridden.
+So the shape is `mech_inventory@<noun>` and the noun is not one of the forty
+tried.
+
+**Guessing is the wrong tool and this is the second time.** Seven guesses missed
+on the sack and it was solved by a real filename pulled out of the archive. The
+same move is available and much cheaper here, because the patch packs' copies are
+short: twenty-six entries in `patchPack001`, twelve in `patchPack002`, thirty-one
+in `patchpack003`. Those lists *are* the candidates -- every dictionary a patch
+replaced in that archive, by name.
+
+Opening `dlc_patchPack001/x64/anim/ingame/clip_mech_inventory.rpf` in OpenIV and
+reading the names is the next step, and it does not need the game running.
+
 ## 13. A community list, triaged against what this plugin can actually do
 
 Posted by Fredster_a and passed on by rschi on 2026-08-27. Nineteen items off the
