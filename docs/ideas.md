@@ -651,6 +651,46 @@ slot 2282  now 0C18:002  -> base would be 0830:048
 
 So the mechanism is ready. What is missing is only *which of the seventy-one*.
 
+### The mod names it, and the name changes the diagnosis
+
+*Serving Spoon Fix* by iAbokai ships exactly one asset, through LML:
+
+```
+scenario@amb_camp@prop_camp_player_serve_stew_ground@player@pl.yas   199,765 bytes
+```
+
+A `.yas`, an animation scene -- not a `.ycd`. Which is why the ClipStore hunt
+above found nothing: wrong store entirely. And the archive that holds it,
+`platform:/anim/animscenes/scenario@amb_camp.rpf` at `0804`, has **no twin in any
+other layer**, where 141 of the 469 mounted animscene archives do.
+
+### The distinction this makes, which is worth more than the fix
+
+`platform:` is not the 1.0 game. It is whatever the *current* installation's base
+archives contain, and a patch rewrites those on disk. So there are two quite
+different things that both get described as "a patch broke it":
+
+**A later layer overrode a still-good earlier one.** The base file is present and
+mounted, the override sits on top, and pointing the name back at the base copy
+restores it. The corn sack is this. Micah's cloth is this. Both are fixed, and
+both were fixed with one line.
+
+**The patch replaced the base file itself.** Nothing in the installation holds
+the old data any more. What the mod ships is not a redirect but a *copy*, kept
+from an older install or rebuilt. The meat animation is this. The serving spoon
+looks like this, on the evidence that its archive exists in one layer only.
+
+Neither of this plugin's mechanisms can reach the second kind, and no amount of
+cleverness changes that: they both point a name at data that is already there,
+and in the second kind it is not there. Distributing the data instead is what a
+mod loader does, which this project has ruled out on purpose.
+
+**One check could still overturn it.** `archives.txt` came from a session that
+never visited camp, and camp scenes mount on demand, so a twin of
+`scenario@amb_camp.rpf` might exist and simply not have been present. A research
+run at camp would say. Worth doing before the entry is closed, and worth doing
+anyway because the same question will come up for every animscene case.
+
 ### The cheap way to name them, which is not guessing
 
 Guessing has now missed on three separate hunts, so it is worth writing down what
