@@ -524,6 +524,80 @@ Nothing measured yet, and nothing should be claimed until it is. The stutter
 entry above is the example to follow: three mods and a widely repeated
 explanation, and the measurement agreed with none of them.
 
+## 13. A community list, triaged against what this plugin can actually do
+
+Posted by Fredster_a and passed on by rschi on 2026-08-27. Nineteen items off the
+top of someone's head, which makes it a good sample of what players notice and a
+poor sample of what is measurable -- so this is triage from descriptions, not
+findings, and nothing here is established until it is read out of a log.
+
+What makes it worth writing down is that the toolkit is now specific enough to
+sort by mechanism rather than by how annoying something sounds.
+
+### Three of them are already answered, which is the useful part
+
+| item | status |
+|---|---|
+| keyboard input lag after a Social Club update | **fixed** -- entry 9. An independent report of the same bug, arrived at without the NexusMods explanation about `GetConnectivity`, which measurement had already ruled out |
+| corn sack physics broke after a patch | **fixed** -- entry 7, the first use of the data-file rewrite |
+| Dead Eye speed broke, probably Red Dead Online balance | entry 12, and this is a **second, independent** account naming the same cause |
+
+Two people describing the same defect and the same suspected cause, with no
+contact between them, is the closest a report gets to corroboration.
+
+### The ones that fit the mechanisms this plugin has
+
+**Unique meat-eating animations gone since 1.00, replaced by the candy
+animation.** This is the corn sack again, in one sentence: an animation a patch
+replaced with the wrong one. Same store, same shape, and the fix is one line if
+the base copy is still mounted. The most promising item on the list.
+
+**The serving spoon broke after a patch.** Same family, same test.
+
+**The mod *Extended Player Animations* "has already addressed most of these".**
+That mod is a catalogue: whatever it replaces is a list of animations a patch
+broke, each one already identified by someone else. Reading that list is cheaper
+than finding them one at a time.
+
+**The 1.00 ambient occlusion can be restored by editing `system.xml`, and it
+would be nicer in the settings.** Different in kind and the most interesting for
+it: the behaviour already exists and is already reachable, it is a configuration
+value the game reads and the menu does not expose. Nothing has to be reverse
+engineered about *what* to change, only where the value lands in memory.
+
+### The ones that need work this plugin has not done
+
+**A frame-rate cap causes flickering, most visible when skinning and when
+flipping through shop catalogues.** Worth a measurement rather than a guess:
+both are moments with an animation and a UI layer at once, and the frame timing
+is already logged. No idea yet whether it is ours to fix.
+
+**Wrong weapon icons on John's Cattleman, Rare Rolling Block and Rare Shotgun**,
+and **missing spurring lines for 1907 John although the lines are in the
+files**. Both read like mapping rather than assets -- a name pointing at the
+wrong entry -- which is the layer this plugin now understands best. Worth a look,
+without a promise.
+
+**Cowhand outfit cannot be stored on the horse**, **missing subtitles in
+*Fleeting Joy***, **Sadie's name becoming "Stranger" on a replay**, **1907 John
+using Arthur's vomit sound**. Data or script defects. Possibly reachable, none of
+them cheap, and none of them measurable from here without a lot of groundwork.
+
+**The Five Finger Fillet countdown timer has not worked since 2021.** Filed
+beside entry 8 rather than under it: that entry is about a placeholder drawn over
+the timer, and this is about the timer not functioning. They may share a widget
+and they are not the same complaint.
+
+### The ones this plugin should not take
+
+**The TAA looks bad** and **rain particles look wrong against strong light**.
+Both are real and both are matters of taste as much as defect. A fix would mean
+changing how the game renders rather than restoring how it rendered, which is a
+different project with a different name.
+
+**Ultrawide support is wonky** -- that is this plugin's own subject, and the part
+rschi cares about is finished.
+
 ## Deliberately not on this list
 
 **The Vulkan + Resizable BAR video memory leak** and **pipeline cache stutter**
