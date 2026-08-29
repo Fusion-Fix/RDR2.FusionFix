@@ -2420,3 +2420,64 @@ different entry, at mount time, in the same place. What it cannot do is make a
 between this plugin and what a bundled fix would need is exactly `replace` --
 not a loader, not a manager, not the stream side, and not anything to do with
 mods a user installs.
+
+## What a mod loader hooks, observed rather than read
+
+Run of 2026-08-29, research build with Lenny's Mod Loader temporarily installed
+and removed afterwards. The scanner walks RDR2.exe's 191,762 function starts from
+its exception directory, checks which begin with a jump, and names the module the
+jump lands in. Nobody's code was read; a running process was measured.
+
+**Four functions, in two waves:**
+
+```
+20 s in    vfs.asi   RDR2.exe +0x25F6314   +0x25F64A4
+60 s in    vfs.asi   RDR2.exe +0x25F6314   +0x25F64A4   +0x2BAB690   +0x2BAB784
+```
+
+Two of them appear only between the first and second scan, which is the whole
+reason the scan repeats. A single pass at twenty seconds would have found half
+the answer and reported it as the answer.
+
+**And they sit on two different layers.**
+
+`+0x25F6314` resolves a path to a device -- it calls `FUN_7ff76BFEE1BC(path,
+&device, &flags)` and hands off to an opener. That is the file layer, and it is
+where a loose file on disk can be substituted for an archive entry.
+
+`+0x2BAB690` is an asset-store method. It takes `(store, slot, request)`,
+computes `*(int *)(store + 8) + slot` -- the store's base index plus the slot,
+which is the streaming-table address this project has been reading all week --
+and loads the resource. **That is the same layer `rebind` works at**, at the
+moment the load actually happens rather than when the binding is set.
+
+Two layers, and the loader's own ini names them: `DisableReplaceFolder` and
+`DisableStreamFolder`.
+
+**It registers no archive of its own.** The image array holds the same packfiles
+with and without the loader, so it does not appear as a mounted archive and does
+not need to. It hooks.
+
+### What that means for a bundled file of our own
+
+The question was where a fix would have to intervene to deliver its own data, and
+this answers it: the store's load function, `+0x2BAB690` and its neighbour. Our
+`rebind` already changes *which entry* a name resolves to; substituting the data
+itself belongs one step later, where the entry is turned into bytes.
+
+That is a considerably smaller target than "build a mod loader", and it is now a
+named address rather than a direction.
+
+### Two things this run also corrected
+
+The ten redirects reported under `<unmapped>` are **ours**. MinHook places its
+trampolines in memory belonging to no module, and the sources are all familiar:
+`+0xE3BAB4` the data-file resolver, `+0x25ADDD4` GetDevice, `+0x25DD50C` the
+metadata parser. Worth labelling properly rather than leaving as a puzzle.
+
+And the archive enumeration reported 64 "new" names that are settings strings --
+`AudioMusicLevel`, `ConfigOnlineServices` and the like. The `+0x68` pointer this
+project reads as an archive path is not a path for every object in that array, so
+some entries are named from whatever string happens to sit there. It has not
+mattered yet because every id looked up so far was a real packfile, but the count
+of "mounted archives" is inflated by it.
