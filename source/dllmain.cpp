@@ -591,8 +591,7 @@ DWORD WINAPI worker(LPVOID) {
         storeprobe::init(module.base, config::current().datafile_redirects);
         toc::init(module.base);
 
-        // Late enough that everyone else has installed theirs.
-        detours::report(module.base);
+        detours::init(module.base);
         // Parked. Every shape of the string was overwritten while a countdown
         // was on screen and none of it reached the picture, so its sweeps are
         // four minutes of nothing. Left compiled, not started.

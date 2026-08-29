@@ -22,6 +22,12 @@
 // Compiles to nothing without RDR2FF_PROBES. Reads only.
 namespace detours {
 
-void report(std::uintptr_t module_base);
+// Scans on its own thread, more than once.
+//
+// The first version ran straight from init, which would have measured the
+// process before anyone else had finished hooking it -- the same
+// too-early mistake that cost three runs elsewhere this week. Hooks are
+// installed at load, and some only when the thing they hook is first used.
+void init(std::uintptr_t module_base);
 
 }  // namespace detours

@@ -110,12 +110,7 @@ struct RuntimeFunction {
     std::uint32_t unwind;
 };
 
-}  // namespace
-
-void report(std::uintptr_t module_base) {
-#ifndef RDR2FF_PROBES
-    (void)module_base;
-#else
+void report_now(std::uintptr_t module_base) {
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module_base);
     const auto* nt =
         reinterpret_cast<const IMAGE_NT_HEADERS64*>(module_base + dos->e_lfanew);
@@ -201,6 +196,34 @@ void report(std::uintptr_t module_base) {
     }
     logger::info("detours:   -- {} function(s) redirected into {}", in_group, current);
     logger::info("detours: {} redirect(s) in total", hits.size());
+}
+
+DWORD WINAPI run(LPVOID parameter) {
+    const auto module_base = reinterpret_cast<std::uintptr_t>(parameter);
+
+    // Three times, because there is no moment that is certainly late enough.
+    // Another plugin hooks at load; a mod loader may hook when the thing it
+    // redirects is first touched, which can be minutes in.
+    const int when[] = {20, 60, 180};
+    for (int seconds : when) {
+        Sleep(seconds * 1000);
+        logger::info("");
+        logger::info("--- detours, {} s in ---", seconds);
+        report_now(module_base);
+    }
+    return 0;
+}
+
+}  // namespace
+
+void init(std::uintptr_t module_base) {
+#ifndef RDR2FF_PROBES
+    (void)module_base;
+#else
+    if (HANDLE handle =
+            CreateThread(nullptr, 0, run, reinterpret_cast<LPVOID>(module_base), 0, nullptr)) {
+        CloseHandle(handle);
+    }
 #endif
 }
 
