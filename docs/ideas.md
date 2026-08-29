@@ -792,6 +792,67 @@ different project with a different name.
 **Ultrawide support is wonky** -- that is this plugin's own subject, and the part
 rschi cares about is finished.
 
+## 17. A file provider for bundled fixes -- planned, not started
+
+Decided on 2026-08-29 after the loader measurement. Not a mod loader, not a
+replacement for LML, and nothing a user installs mods into: a way for *this
+plugin's own* fixes to deliver the handful of files they need, for the category
+measured to be otherwise unreachable -- where a patch replaced a base file rather
+than overriding it. The meat animation, the serving spoon and the bandolier are
+all that category.
+
+**The folder.** rschi asked for one called `update`. That word is taken twice
+over in this game -- `update:` is a mount point and `update_4.rpf` sits in the
+game root -- so the same name goes one level down, as `RDR2.FusionFix\update\`.
+Same idea, no ambiguity in a log.
+
+### Where it hooks, which is now known rather than guessed
+
+The loader hooks vtable **slot 10** of a store -- the per-store virtual that
+takes a loaded resource and places it in a slot. The base class leaves that slot
+as a bare `ret` and every store fills it in, which is why ClipStore's copy at
+`+0x2BAB380` showed up in the vtable diff weeks ago without meaning anything at
+the time.
+
+```
++0x2BAB690   slot 10 of the store whose object is at +0x5A89F40
++0x2BAB784   its sibling
++0x25F6314   path to device -- the file layer
++0x25F64A4
+```
+
+Both store hooks end the same way: prepare the resource, then register it under
+`base index + slot`. That is the moment an asset exists, and the last moment
+before the game believes it.
+
+### The milestones, in the order they answer something
+
+**One: be there.** Hook slot 10 for one store, log store, slot and resource, and
+confirm the target asset is seen loading. Reads only, and it either sees the sack
+clip arrive or the whole idea is wrong.
+
+**Two: find where the bytes came from.** Slot 10 receives a resource, not a file.
+Something upstream read it, and that is the function a substitution has to reach.
+Tracing it is the real work and the point at which the format questions --
+per-entry compression, resource page fixups -- become answerable instead of
+speculative.
+
+**Three: substitute one file**, with the fix already proven by other means so the
+result is checkable: the sack, whose correct and incorrect states are both known.
+
+**Four: refuse everything else.** Version gate, a file that must match what is
+expected, and a log line for every substitution. The same shape the cloth rebind
+already has.
+
+### What it costs, said in advance
+
+A format dependency that wants re-checking at every game update, roughly a
+thousand lines against the three hundred that the three shipped fixes total, and
+a change in what this project is: from patching behaviour and redirecting to data
+already present, to delivering data. Worth deciding once, deliberately, rather
+than arriving at by accident -- which is why it is written down before a line is
+written.
+
 ## Deliberately not on this list
 
 **The Vulkan + Resizable BAR video memory leak** and **pipeline cache stutter**
