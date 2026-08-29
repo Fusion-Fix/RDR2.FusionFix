@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <intrin.h>
+
 #include <MinHook.h>
 
 #include <atomic>
@@ -70,6 +72,15 @@ struct Slot {
     // happen further upstream, before whoever did that got to them.
     bool data_read;
     std::uint8_t data[32];
+
+    // Who called us.
+    //
+    // The container is a local in the caller's frame, so the caller is the
+    // function that filled it -- and the return address is already sitting on
+    // the stack when the detour runs. That is the whole of milestone three: no
+    // debugger, no hardware breakpoint, one intrinsic. It was worth stopping to
+    // notice before reaching for x32dbg.
+    std::uintptr_t caller;
 };
 
 Slot g_ring[kRing]{};
@@ -96,6 +107,7 @@ bool peek(std::uintptr_t from, void* to, std::size_t count) {
 }
 
 void place_detour(std::uintptr_t store, std::uintptr_t index, std::uintptr_t resource) {
+    const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
     const std::int32_t watched = g_watched_slot.load(std::memory_order_relaxed);
     if (call < kFreeLines ||
@@ -105,6 +117,7 @@ void place_detour(std::uintptr_t store, std::uintptr_t index, std::uintptr_t res
         out.store = store;
         out.index = index;
         out.descriptor = resource;
+        out.caller = caller;
         out.read = false;
         out.data_read = false;
         out.container = 0;
@@ -181,10 +194,12 @@ DWORD WINAPI drain(LPVOID) {
             const Slot& entry = g_ring[read % kRing];
             const bool watched =
                 static_cast<std::int32_t>(entry.index) == g_watched_slot.load(std::memory_order_relaxed);
-            logger::info("assetload: {} slot {:5}  from {}  descriptor 0x{:012X}"
+            const std::uintptr_t caller_rva =
+                entry.caller > g_module ? entry.caller - g_module : 0;
+            logger::info("assetload: {} slot {:5}  from {}  called from RDR2.exe +0x{:X}"
                          "  container 0x{:012X}  asset 0x{:012X}",
                          watched ? "<-- THE SACK CLIP" : "                 ", entry.index,
-                         binding_of(entry.store, entry.index), entry.descriptor, entry.container,
+                         binding_of(entry.store, entry.index), caller_rva, entry.container,
                          entry.asset);
             if (entry.data_read) {
                 std::string hex;
