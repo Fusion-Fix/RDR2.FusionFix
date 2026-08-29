@@ -92,8 +92,40 @@ constexpr Substitution kIntroSubstitutions[] = {
 //
 // "Skip the main menu" means the one at startup. Returning to it is a thing the
 // player asked for, and a fix that overrides a deliberate action is not a fix.
+// Rewire a node the way back never visits.
+//
+// The one-shot was the wrong fix for the right complaint, and the boot-flow log
+// of 2026-08-29 says why. Leaving a game parses five paths --
+//
+//     exitgame, exitgame_event, camera_fade_out_to_exit, exit_to_game,
+//     input_context_switch.can_access_sp_check
+//
+// -- and then nothing at all. `sp_menu` is never resolved a second time, so the
+// substitution never had a chance to fire twice and declining to repeat it
+// changed nothing. What happens instead is that the game keeps the transition it
+// was given: parsed once, the edge points at `launch_sp` from then on, and the
+// menu is skipped forever after by a graph this plugin rewired.
+//
+// So the substitution moves to the node before it. At startup the flow runs
+//
+//     ^.can_access_sp_check
+//     landing_page_mp_or_sp
+//     ^.^.landing_camera_fader.landing_main.landing_filter.priority_feed_decision_sp
+//     set_feedback_context.from_priority_feed_decision_sp_can_access_sp
+//     sp_menu
+//
+// and on the way back only the first of those appears. Rewiring the
+// second-to-last therefore edits an edge that exists solely on the startup path,
+// and `sp_menu` keeps pointing where the game meant it to.
+//
+// This is an experiment and may black-screen, which is how the first two
+// attempts at this setting failed in August -- a bare name is a *child* of the
+// current node, so a target that resolves from one node need not resolve from
+// its neighbour. If it does, `SkipMainMenu = 0` restores everything and the next
+// candidate is `landing_page_mp_or_sp`.
 constexpr Substitution kMenuSubstitutions[] = {
-    {"sp_menu", "sp_menu.launch_sp", true},
+    {"set_feedback_context.from_priority_feed_decision_sp_can_access_sp",
+     "set_feedback_context.from_priority_feed_decision_sp_can_access_sp.sp_menu.launch_sp", true},
 };
 
 // What is actually active, assembled from the settings.
