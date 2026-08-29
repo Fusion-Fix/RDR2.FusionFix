@@ -2481,3 +2481,52 @@ project reads as an archive path is not a path for every object in that array, s
 some entries are named from whatever string happens to sit there. It has not
 mattered yet because every id looked up so far was a real packfile, but the count
 of "mounted archives" is inflated by it.
+
+## File provider, milestone one: reached
+
+Run of 2026-08-29. ClipStore's slot 10 hooked at `+0x2BAB380`, reads only.
+
+```
+assetload: ClipStore's place-resource hooked at +0x2BAB380
+assetload: watching ClipStore slot 9584 for "amb_wander@code_human_sack_wander@male_a@walk"
+assetload: <-- THE SACK CLIP  store 0x7FF7ABEEB830  slot 9584  from 083D:0DC
+```
+
+The riskiest assumption in the plan holds. We are called at the moment an asset
+is placed, the slot comes with the call, and the sack clip was seen arriving
+bound to `083D:0DC` -- the archive this plugin's own fix assigned it. And
+`0x7FF7ABEEB830` is arithmetic rather than coincidence: module base plus
+`0x5A9B830` is ClipStore, so the first argument is the store object.
+
+### And one thing is not what was assumed
+
+The third argument is **the same address on every call** -- `0x007C91EFF7E0`
+across dozens of placements. That is a slot in the caller's frame, not the
+resource. The helper it is handed to says what it holds:
+
+```c
+FUN_7ff76c593C28(out, descriptor, flag) {
+    asset = *(void **)(*descriptor + 8);
+    *out  = asset;
+    ...
+}
+```
+
+One dereference, plus eight bytes, and there is the asset that ends up in the
+slot. **So by slot 10 the asset already exists as a constructed object, not as
+bytes.** The place is right for redirecting -- which the streaming table already
+does better -- and too late for supplying data.
+
+Which is worth having learned at this price. The milestone was built small
+precisely so that a wrong assumption would cost one evening instead of a
+fortnight, and it did its job by breaking one.
+
+### Milestone two, now pointed somewhere
+
+The probe follows the descriptor inside the detour and logs the container, the
+asset pointer and the container's first 48 bytes -- reading it there rather than
+from the drain thread, because a stack slot means nothing once the call has
+returned. That turns an inference off a decompilation into a line in the log.
+
+Then the question is who *fills* that container, which is where the bytes are and
+where a substitution has to reach.

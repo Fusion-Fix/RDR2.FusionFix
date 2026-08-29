@@ -48,7 +48,17 @@ constexpr std::size_t kRing = 256;
 struct Slot {
     std::uintptr_t store;
     std::uintptr_t index;
-    std::uintptr_t resource;
+    std::uintptr_t descriptor;
+
+    // What the descriptor points at, copied while the call is still on the
+    // stack. The third argument is the same address on every call -- a slot in
+    // the caller's frame -- so it is only meaningful during the call, and
+    // reading it from the drain thread would read whatever happened to be there
+    // later.
+    bool read;
+    std::uintptr_t container;
+    std::uintptr_t asset;
+    std::uint8_t head[48];
 };
 
 Slot g_ring[kRing]{};
@@ -59,15 +69,45 @@ std::atomic<bool> g_draining{false};
 // The first few of everything, then only the one that matters.
 constexpr unsigned long long kFreeLines = 60;
 
+// Guarded, and inside the detour on purpose.
+//
+// FUN_7ff76c593C28 reads the descriptor as `*(void **)(*d + 8)`, so the asset
+// that ends up in the slot is one dereference plus eight bytes away. Following
+// that here is what turns "slot 10 is too late to supply data" from an inference
+// off a decompilation into something the log states.
+bool peek(std::uintptr_t from, void* to, std::size_t count) {
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), count);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 void place_detour(std::uintptr_t store, std::uintptr_t index, std::uintptr_t resource) {
     const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
     const std::int32_t watched = g_watched_slot.load(std::memory_order_relaxed);
     if (call < kFreeLines ||
         (watched >= 0 && static_cast<std::int32_t>(index) == watched)) {
         const unsigned long long at = g_written.fetch_add(1, std::memory_order_relaxed) % kRing;
-        g_ring[at].store = store;
-        g_ring[at].index = index;
-        g_ring[at].resource = resource;
+        Slot& out = g_ring[at];
+        out.store = store;
+        out.index = index;
+        out.descriptor = resource;
+        out.read = false;
+        out.container = 0;
+        out.asset = 0;
+        std::memset(out.head, 0, sizeof(out.head));
+
+        std::uintptr_t container = 0;
+        if (peek(resource, &container, sizeof(container)) && container != 0) {
+            out.container = container;
+            std::uintptr_t asset = 0;
+            if (peek(container + 8, &asset, sizeof(asset))) {
+                out.asset = asset;
+            }
+            out.read = peek(container, out.head, sizeof(out.head));
+        }
     }
     g_original(store, index, resource);
 }
@@ -120,9 +160,20 @@ DWORD WINAPI drain(LPVOID) {
             const Slot& entry = g_ring[read % kRing];
             const bool watched =
                 static_cast<std::int32_t>(entry.index) == g_watched_slot.load(std::memory_order_relaxed);
-            logger::info("assetload: {} store 0x{:012X}  slot {:5}  resource 0x{:012X}  from {}",
-                         watched ? "<-- THE SACK CLIP" : "                 ", entry.store,
-                         entry.index, entry.resource, binding_of(entry.store, entry.index));
+            logger::info("assetload: {} slot {:5}  from {}  descriptor 0x{:012X}"
+                         "  container 0x{:012X}  asset 0x{:012X}",
+                         watched ? "<-- THE SACK CLIP" : "                 ", entry.index,
+                         binding_of(entry.store, entry.index), entry.descriptor, entry.container,
+                         entry.asset);
+            if (watched && entry.read) {
+                std::string hex;
+                for (std::uint8_t b : entry.head) {
+                    char pair[4]{};
+                    std::snprintf(pair, sizeof(pair), "%02X", b);
+                    hex += pair;
+                }
+                logger::info("assetload:     container head  {}", hex);
+            }
         }
         g_read.store(read, std::memory_order_relaxed);
         Sleep(500);
