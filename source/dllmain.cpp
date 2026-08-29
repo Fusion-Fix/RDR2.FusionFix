@@ -11,6 +11,7 @@
 #include <vector>
 #include <stacktrace>
 
+#include "assetload.h"
 #include "audioinfo.h"
 #include "bars.h"
 #include "bootflow.h"
@@ -592,6 +593,7 @@ DWORD WINAPI worker(LPVOID) {
         toc::init(module.base);
 
         detours::init(module.base);
+        assetload::init(module.base);
         // Parked. Every shape of the string was overwritten while a countdown
         // was on screen and none of it reached the picture, so its sweeps are
         // four minutes of nothing. Left compiled, not started.
