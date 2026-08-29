@@ -185,6 +185,13 @@ a moment on the way through, the way it would be if someone confirmed it for
 you. Off by default.
 
 Only on game version 1.0.1491.50.
+
+**One limitation, and it is not small.** With this on, going back to the main
+menu from inside the game skips it again -- there is no way back to it until the
+game is restarted. The setting rewires one step of the startup flow, and the game
+keeps that step for the rest of the session. Turn it off if you use the main menu
+during play.
+
 </details>
 
 ### Animations

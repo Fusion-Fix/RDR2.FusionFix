@@ -64,6 +64,20 @@ std::atomic<unsigned long long> g_pops{0};
 struct Request {
     bool read;
     std::uint8_t bytes[0x90];
+
+    // The first bytes behind each of the work item's heap pointers, taken at the
+    // moment it leaves the queue.
+    //
+    // This is the measurement the whole line turns on. The same bytes are
+    // already logged at placement time, so empty here and full there means the
+    // reading happens between the two -- and a window exists that a substitution
+    // could fit into. Identical means the read happened before the item was
+    // queued, and the hunt moves upstream again.
+    static constexpr std::size_t kPointers = 4;
+    static constexpr std::size_t kOffsets[kPointers] = {0x10, 0x38, 0x50, 0x68};
+    std::uintptr_t pointer[kPointers];
+    bool followed[kPointers];
+    std::uint8_t head[kPointers][16];
 };
 
 Request g_requests[kRequestsLogged]{};
@@ -186,6 +200,20 @@ std::uintptr_t pop_detour(std::uintptr_t queue, std::uintptr_t out) {
     if (n < kRequestsLogged && item != 0) {
         Request& into = g_requests[n];
         into.read = peek(item, into.bytes, sizeof(into.bytes));
+        for (std::size_t i = 0; i < Request::kPointers; ++i) {
+            into.followed[i] = false;
+            into.pointer[i] = 0;
+            std::uintptr_t at = 0;
+            if (!into.read) {
+                continue;
+            }
+            std::memcpy(&at, into.bytes + Request::kOffsets[i], sizeof(at));
+            if (at < 0x10000 || at > 0x7FFFFFFFFFFF) {
+                continue;
+            }
+            into.pointer[i] = at;
+            into.followed[i] = peek(at, into.head[i], sizeof(into.head[i]));
+        }
         g_requests_written.fetch_add(1, std::memory_order_relaxed);
     }
     return item;
@@ -238,6 +266,22 @@ DWORD WINAPI drain(LPVOID) {
             std::uint32_t index = 0;
             std::memcpy(&index, request.bytes + 0xC, sizeof(index));
             logger::info("assetload: request {} -- streaming index {}", done, index);
+            for (std::size_t i = 0; i < Request::kPointers; ++i) {
+                if (!request.followed[i]) {
+                    continue;
+                }
+                std::string hex;
+                bool all_zero = true;
+                for (std::uint8_t b : request.head[i]) {
+                    char pair[4]{};
+                    std::snprintf(pair, sizeof(pair), "%02X", b);
+                    hex += pair;
+                    all_zero = all_zero && b == 0;
+                }
+                logger::info("assetload:   +0x{:02X} -> 0x{:012X}  {}  {}",
+                             Request::kOffsets[i], request.pointer[i], hex,
+                             all_zero ? "<-- still empty at pop" : "already holds data at pop");
+            }
             for (std::size_t row = 0; row < sizeof(request.bytes); row += 32) {
                 std::string hex;
                 for (std::size_t i = row; i < row + 32; ++i) {

@@ -92,40 +92,29 @@ constexpr Substitution kIntroSubstitutions[] = {
 //
 // "Skip the main menu" means the one at startup. Returning to it is a thing the
 // player asked for, and a fix that overrides a deliberate action is not a fix.
-// Rewire a node the way back never visits.
+// Back to the one that works, with the limitation stated.
 //
-// The one-shot was the wrong fix for the right complaint, and the boot-flow log
-// of 2026-08-29 says why. Leaving a game parses five paths --
+// Four attempts now. The boot-flow log of 2026-08-29 settled *why* it misbehaves
+// and left the cure open: leaving a game parses exitgame, exitgame_event,
+// camera_fade_out_to_exit, exit_to_game and can_access_sp_check, and then
+// nothing at all. `sp_menu` is resolved exactly once and the game keeps the
+// transition it was given -- so the menu stays skipped afterwards, and no
+// one-shot can help because there is no second resolution to decline.
 //
-//     exitgame, exitgame_event, camera_fade_out_to_exit, exit_to_game,
-//     input_context_switch.can_access_sp_check
+// Rewiring the node before it was the obvious answer and does not resolve from
+// there; it fired and nothing happened. That left three states to choose from,
+// and the current one was the worst: no skip *and* a rewired edge.
 //
-// -- and then nothing at all. `sp_menu` is never resolved a second time, so the
-// substitution never had a chance to fire twice and declining to repeat it
-// changed nothing. What happens instead is that the game keeps the transition it
-// was given: parsed once, the edge points at `launch_sp` from then on, and the
-// menu is skipped forever after by a graph this plugin rewired.
+// So: the substitution that works, and an honest note in the readme that the
+// main menu stays skipped for the session. Anyone who turns this on wants to
+// skip the menu; being unable to walk back into it is a real limitation and a
+// smaller one than the setting not working.
 //
-// So the substitution moves to the node before it. At startup the flow runs
-//
-//     ^.can_access_sp_check
-//     landing_page_mp_or_sp
-//     ^.^.landing_camera_fader.landing_main.landing_filter.priority_feed_decision_sp
-//     set_feedback_context.from_priority_feed_decision_sp_can_access_sp
-//     sp_menu
-//
-// and on the way back only the first of those appears. Rewiring the
-// second-to-last therefore edits an edge that exists solely on the startup path,
-// and `sp_menu` keeps pointing where the game meant it to.
-//
-// This is an experiment and may black-screen, which is how the first two
-// attempts at this setting failed in August -- a bare name is a *child* of the
-// current node, so a target that resolves from one node need not resolve from
-// its neighbour. If it does, `SkipMainMenu = 0` restores everything and the next
-// candidate is `landing_page_mp_or_sp`.
+// The next idea is a different mechanism rather than another node. Skipping the
+// menu is, from the player's side, choosing Story -- and making that choice once
+// would leave the flow graph untouched, which is the thing that causes this.
 constexpr Substitution kMenuSubstitutions[] = {
-    {"set_feedback_context.from_priority_feed_decision_sp_can_access_sp",
-     "set_feedback_context.from_priority_feed_decision_sp_can_access_sp.sp_menu.launch_sp", true},
+    {"sp_menu", "sp_menu.launch_sp", true},
 };
 
 // What is actually active, assembled from the settings.
