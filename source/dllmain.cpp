@@ -15,6 +15,7 @@
 #include "bars.h"
 #include "bootflow.h"
 #include "datafiles.h"
+#include "detours.h"
 #include "deviceprobe.h"
 #include "comprobe.h"
 #include "inputlag.h"
@@ -589,6 +590,9 @@ DWORD WINAPI worker(LPVOID) {
         deviceprobe::init(module.base);
         storeprobe::init(module.base, config::current().datafile_redirects);
         toc::init(module.base);
+
+        // Late enough that everyone else has installed theirs.
+        detours::report(module.base);
         // Parked. Every shape of the string was overwritten while a countdown
         // was on screen and none of it reached the picture, so its sweeps are
         // four minutes of nothing. Left compiled, not started.
