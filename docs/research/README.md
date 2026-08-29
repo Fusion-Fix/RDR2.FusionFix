@@ -2530,3 +2530,50 @@ returned. That turns an inference off a decompilation into a line in the log.
 
 Then the question is who *fills* that container, which is where the bytes are and
 where a substitution has to reach.
+
+## Milestone two: the bytes at slot 10 are already pages, not a file
+
+Run of 2026-08-29, the descriptor followed inside the detour.
+
+```
+25008 bytes at 0x02060F898000:  00000000 00000000 D05F0050 00000000 ...
+3211264 bytes at 0x020AE9A00000: 00000000 00000000 20143150 00000000 ...
+262144 bytes at 0x020AECCC0000:  00000000 00000000 00EE0350 00000000 ...
+65536 bytes at 0x020AECCA0000:   00000000 00000000 80E10050 00000000 ...
+```
+
+Eight zero bytes, then a word whose high byte is always `0x50`. No resource file
+magic, no file header of any kind. The addresses are page aligned and the sizes
+run from 16 KB to 3.2 MB.
+
+**So these are prepared resource pages, not raw file bytes.** Substituting here
+would mean producing fixed-up memory, and a file on disk is not that. The
+inference from the decompilation was right after all -- but it is worth noting
+that it was only worth believing once the bytes said so, since the same
+decompilation had also suggested the descriptor held the resource, and it did
+not.
+
+### Where that leaves the file provider
+
+The interception point is upstream, at whoever reads those pages and fixes them
+up. That was named as the main risk when the plan was written, and it is now a
+finding rather than a risk: the work is a read path, not a placement hook.
+
+What the two milestones bought, at one evening each:
+
+- the placement call is ours to hook, the slot arrives with it, and the sack clip
+  was seen going through it bound to the archive this plugin assigned
+- the container's layout: data pointer at `+0x08`, again at `+0x18`, size at
+  `+0x20`
+- and the reason not to build the substitution here, measured rather than argued
+
+None of that is wasted on the upstream route -- the container is what the read
+path fills, so its layout is the shape of what a substitution has to produce.
+
+### The next question, stated so it can be picked up cold
+
+Who allocates and fills the block at `container+0x08`? Two ways in, and the
+second is cheaper: trace callers of ClipStore's slot 10 upward, or set a hardware
+write breakpoint on `container+0x08` during a load and let the debugger name the
+writer. x32dbg is already available as an MCP server here and has not been used
+for this project once.
