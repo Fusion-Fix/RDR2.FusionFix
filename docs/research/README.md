@@ -2679,3 +2679,46 @@ that one black-screened in August, from a different position in the flow.
 Worth saying plainly: this setting has now cost four attempts, three of which
 were built on a wrong idea of why it misbehaves. The idea is right now. The
 target is not.
+
+## The window is not there: work items arrive full
+
+The decisive line needed no interpretation:
+
+```
++0x38 -> 0x01EB6DEA2000  66785F6D705F696E726567696F6E5F6E  already holds data at pop
+```
+
+Those bytes read `fx_mp_inregion_n`. Real asset content, in the buffer, before
+the work item leaves the queue. A few pointers are still zero -- buffers whose
+turn comes later -- but the rule is plain: **the reading happens before an item
+is queued**, and there is no window between the pop and the placement.
+
+So the substitution point is upstream of the queue, in whatever performs the I/O
+and fills those pages. That is the streaming layer proper, it is asynchronous,
+and it is a larger piece than the plan estimated when it called this "the real
+work".
+
+### An honest tally of the file provider so far
+
+Four probes, four hops, each answering exactly one question and each moving the
+target upstream:
+
+| probe | answer |
+|---|---|
+| slot 10 hooked | we are called, the slot arrives, the sack clip goes through |
+| descriptor followed | the container holds a data pointer and a size, not a file |
+| bytes at the pointer | prepared resource pages, no file magic -- too late to supply |
+| return address | one caller, the streaming loop, which builds rather than fills |
+| bytes at the queue pop | already full -- the read is before the queue |
+
+Nothing there is wasted: the container layout is the shape a substitution must
+produce, and the chain from our hook to the queue is now unbroken. But the thing
+being chased has moved four times, and each hop cost a build and a run.
+
+**Worth saying before the fifth.** The plan named the read path as the main risk
+and estimated a thousand lines; that estimate assumed finding it, not finding it
+after five hops into an asynchronous subsystem. This is the point at which asking
+somebody who has already built one stops being a shortcut and starts being the
+sensible order of operations -- and the question is now sharp enough to ask in
+one sentence: *where does RDR2 read an RPF8 entry's pages, and is the read worth
+intercepting or is the mount the only sane place?*
