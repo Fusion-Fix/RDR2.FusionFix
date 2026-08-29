@@ -2577,3 +2577,59 @@ second is cheaper: trace callers of ClipStore's slot 10 upward, or set a hardwar
 write breakpoint on `container+0x08` during a load and let the debugger name the
 writer. x32dbg is already available as an MCP server here and has not been used
 for this project once.
+
+## Milestone three: the caller, and one hop further
+
+The return address named it outright, and one function did all 61 placements
+including the sack clip: `+0x2B48430`, inside `FUN_7ff76c5581EC`.
+
+```c
+request    = queue_pop(this + 0x3650);          // a ~0x90 byte work item
+index      = *(int *)(request + 0xC);           // the global streaming index
+module     = module_for(index);                 // the store, via the manager
+descriptor = build(request fields, ...);        // our container is made here
+module->vtable[0x50](module, index - module[1], descriptor);
+```
+
+Every link this project has measured separately appears in five lines:
+`index - module[1]` is the slot, `vtable[0x50]` is slot 10, and the manager at
+`+0x5A85490` is the one that turns a global index into a store.
+
+**The container is built here, not filled here.** Its fields come out of a
+request that arrived complete, so the reading happened before the item reached
+the queue. That was named as the main risk when the plan was written and is now
+simply the next address.
+
+And it was reached without a debugger: the container is a local in the caller's
+frame, so the caller filled it, and the return address was already on the stack
+when the detour ran. x32dbg had been available the whole time and would have
+meant attaching to a packed process and stopping the game to learn what the hook
+already knew.
+
+### Next, and cheap
+
+`FUN_7ff76c550ADC` is the queue pop. Hooking it and dumping the first few
+requests answers whether the data pointer is already set at dequeue -- which
+decides whether the read is one hop away or several -- and shows the layout of
+the work item that a substitution would eventually have to forge.
+
+## The main menu skip: the fix works and does not help
+
+rschi, 2026-08-29: returning to the main menu from a running game still skips it,
+with `SkipMainMenu = 1`.
+
+The one-shot is not the problem. The log shows the substitution firing exactly
+once, at 22:32:30, and no "seen again" line afterwards -- so `sp_menu` is **not
+parsed a second time** when the menu is re-entered. The earlier diagnosis, that
+it fired on every entry, was wrong.
+
+What fits instead is that the game keeps the resolved transition: parsed once,
+the edge in the flow graph points at `launch_sp` from then on, and re-entering
+the menu follows a stored edge rather than parsing a name. One call, permanent
+effect.
+
+That is checkable without a build. `DumpBootFlow = 1` logs every parsed path, so
+one run that enters a game and returns to the menu will say whether anything is
+parsed on the way back that could be intercepted -- or whether there is nothing
+to catch, in which case the fix has to undo its own edit rather than decline to
+repeat it.

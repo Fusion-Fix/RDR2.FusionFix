@@ -23,6 +23,23 @@ constexpr const char* kKnownVersion = "1.0.1491.50";
 // ClipStore's vtable slot 10 -- "place this resource in this slot".
 constexpr std::uintptr_t kPlaceResource = 0x2BAB380;
 
+// The streaming loop's queue pop, one hop further upstream.
+//
+// `+0x2B48430` -- the only caller of slot 10, seen 61 times out of 61 -- sits in
+// a loop that reads:
+//
+//     request    = queue_pop(this + 0x3650);       a ~0x90 byte work item
+//     index      = *(int *)(request + 0xC);        the global streaming index
+//     module     = module_for(index);              the store
+//     descriptor = build(request fields, ...);     our container
+//     module->vtable[0x50](module, index - module[1], descriptor);
+//
+// So the container is only *built* there, out of fields the request already
+// carries, and the reading happened before the item reached the queue. Whether
+// the data pointer is already set when an item is dequeued is the next thing
+// worth knowing, and it decides whether the read is one hop away or several.
+constexpr std::uintptr_t kQueuePop = 0x2B40ADC;
+
 // The one asset whose correct and incorrect states are both already known, which
 // is what makes it the right thing to watch first: if this is not seen arriving,
 // the whole approach is wrong and nothing further is worth building.
@@ -35,6 +52,23 @@ constexpr const char* kWatched = "amb_wander@code_human_sack_wander@male_a@walk"
 // word, whatever the real signature turns out to be.
 using PlaceFn = void (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t);
 PlaceFn g_original = nullptr;
+
+using PopFn = std::uintptr_t (*)(std::uintptr_t, std::uintptr_t);
+PopFn g_pop_original = nullptr;
+
+// A handful of requests, in full. One is enough to read the layout and a few
+// guard against reading a single odd one as the rule.
+constexpr unsigned long long kRequestsLogged = 6;
+std::atomic<unsigned long long> g_pops{0};
+
+struct Request {
+    bool read;
+    std::uint8_t bytes[0x90];
+};
+
+Request g_requests[kRequestsLogged]{};
+std::atomic<unsigned long long> g_requests_written{0};
+std::atomic<unsigned long long> g_requests_read{0};
 
 std::uintptr_t g_module = 0;
 std::atomic<std::int32_t> g_watched_slot{-1};
@@ -146,6 +180,17 @@ void place_detour(std::uintptr_t store, std::uintptr_t index, std::uintptr_t res
     g_original(store, index, resource);
 }
 
+std::uintptr_t pop_detour(std::uintptr_t queue, std::uintptr_t out) {
+    const std::uintptr_t item = g_pop_original(queue, out);
+    const unsigned long long n = g_pops.fetch_add(1, std::memory_order_relaxed);
+    if (n < kRequestsLogged && item != 0) {
+        Request& into = g_requests[n];
+        into.read = peek(item, into.bytes, sizeof(into.bytes));
+        g_requests_written.fetch_add(1, std::memory_order_relaxed);
+    }
+    return item;
+}
+
 // Which archive did this slot's data come from? Read outside the detour.
 std::string binding_of(std::uintptr_t store_address, std::uintptr_t index) {
     assetstore::Store store{};
@@ -183,6 +228,28 @@ DWORD WINAPI drain(LPVOID) {
     }
 
     while (g_draining.load(std::memory_order_relaxed)) {
+        unsigned long long done = g_requests_read.load(std::memory_order_relaxed);
+        const unsigned long long have = g_requests_written.load(std::memory_order_relaxed);
+        for (; done < have && done < kRequestsLogged; ++done) {
+            const Request& request = g_requests[done];
+            if (!request.read) {
+                continue;
+            }
+            std::uint32_t index = 0;
+            std::memcpy(&index, request.bytes + 0xC, sizeof(index));
+            logger::info("assetload: request {} -- streaming index {}", done, index);
+            for (std::size_t row = 0; row < sizeof(request.bytes); row += 32) {
+                std::string hex;
+                for (std::size_t i = row; i < row + 32; ++i) {
+                    char pair[4]{};
+                    std::snprintf(pair, sizeof(pair), "%02X", request.bytes[i]);
+                    hex += pair;
+                }
+                logger::info("assetload:   +0x{:02X}  {}", row, hex);
+            }
+        }
+        g_requests_read.store(done, std::memory_order_relaxed);
+
         unsigned long long read = g_read.load(std::memory_order_relaxed);
         const unsigned long long written = g_written.load(std::memory_order_relaxed);
         if (written > read + kRing) {
@@ -257,6 +324,15 @@ void init(std::uintptr_t module_base) {
         CloseHandle(handle);
     }
     logger::info("assetload: ClipStore's place-resource hooked at +0x{:X}", kPlaceResource);
+
+    auto* pop = reinterpret_cast<void*>(module_base + kQueuePop);
+    if (MH_CreateHook(pop, reinterpret_cast<void*>(&pop_detour),
+                      reinterpret_cast<void**>(&g_pop_original)) == MH_OK &&
+        MH_EnableHook(pop) == MH_OK) {
+        logger::info("assetload: the streaming queue pop hooked at +0x{:X}", kQueuePop);
+    } else {
+        logger::info("assetload: hooking the streaming queue pop at +0x{:X} failed", kQueuePop);
+    }
 #endif
 }
 
