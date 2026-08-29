@@ -2633,3 +2633,49 @@ one run that enters a game and returns to the menu will say whether anything is
 parsed on the way back that could be intercepted -- or whether there is nothing
 to catch, in which case the fix has to undo its own edit rather than decline to
 repeat it.
+
+## The streaming work item, and the window it hints at
+
+Six requests captured at the queue pop, `+0x2B40ADC`. One of them, in full:
+
+```
++0x00  0x00007FF7ABE28FE8   a pointer into RDR2.exe -- a vtable
++0x10  0x000001E7C2230000   heap
++0x38  0x000001E2C2240000   heap
++0x40  0x39B0 = 14768       a size
++0x50  0x000001E7C29F0000   heap
++0x58  0x6100               a size
++0x68  0x000001E2C2260000   heap
++0x70  0x8000               a size
+```
+
+Pointer-and-size pairs, several of them -- page descriptors. So by the time an
+item is dequeued its buffers are **allocated**. Whether they are yet **filled**
+is not something a pointer can say.
+
+**And that is the next measurement, which is cheap.** Read the same bytes twice:
+once at the pop, once at the placement. Empty at the pop and full at the
+placement means the reading happens between the two, and a window exists that a
+substitution could fit into -- the best available outcome, and the first thing in
+this whole line that would make a bundled file plausible rather than merely
+conceivable.
+
+If they are identical, the read happened before the item was queued and the hunt
+moves upstream again.
+
+## The main menu: second attempt, and it does not resolve either
+
+`set_feedback_context.from_priority_feed_decision_sp_can_access_sp` was
+substituted and the log shows it firing at 22:45:20 -- but the menu was not
+skipped. No black screen this time, which is something: the path simply does not
+resolve from that node, exactly the risk written down when the change was made.
+
+So two things are now known and one is not. Known: `sp_menu` is resolved once and
+the transition is kept, so a one-shot cannot help; and the node before it is not
+a usable substitute. Not known: whether any node on the startup-only path can
+reach `launch_sp`, with `landing_page_mp_or_sp` the remaining candidate -- and
+that one black-screened in August, from a different position in the flow.
+
+Worth saying plainly: this setting has now cost four attempts, three of which
+were built on a wrong idea of why it misbehaves. The idea is right now. The
+target is not.
