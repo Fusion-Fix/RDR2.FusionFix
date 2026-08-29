@@ -2337,3 +2337,53 @@ under evaluation and appears to have worked; a second change on top of it would
 mean the next session cannot say which one did what. That is how the timer
 investigation lost four runs, and it is not worth repeating for a symptom whose
 cause is not yet established as ours.
+
+## Could this plugin serve its own files? A first look, and where it stops
+
+The question is narrow on purpose: not a replacement for Lenny's Mod Loader, only
+a way to deliver the handful of files a bundled fix would need -- the category
+measured to be out of reach otherwise, where a patch replaced a base file rather
+than overriding it.
+
+**Two things already in hand argue that it is possible.** The engine serves loose
+files: `common:/shaders/db/cloth_default.sps` resolves to a device object at a
+*module* address, a static object rather than a heap packfile, so a local-file
+device exists and does not have to be invented. And the whole chain from a name
+to an archive is mapped -- joaat, slot, `(image << 16) | index`, the packfile
+array at `+0x5431A20`, the mount loop at `+0x2B3DED8`.
+
+**Two designs follow from that.** Register as an archive of our own, using the
+base constructor at `+0xBFBACB4` which already claims the first free slot -- and
+then `rebind` points a name at it, with nothing new needed downstream. Or, much
+smaller, intercept one archive's read for one index and answer from our own file.
+
+### What the cheap check settled, and what it did not
+
+```asm
++0x290:  mov eax,  [table + i*24 + 0x110]        ; u32 at entry+0x00 -- the name hash
++0x298:  movzx eax, byte [table + i*24 + 0x116]  ; a byte at entry+0x06
+```
+
+So the two per-entry accessors used at mount return the name hash and a single
+byte, not a size. And `+0x9548504` shows the sizes the streamer works with coming
+from the *module's* vtable at `+0xF0` and `+0xF8` -- from the asset store, not
+from the archive entry.
+
+Which means the check did **not** answer the question it was meant to. Whether
+entries are compressed or encrypted individually depends on the read path, and
+the read path is not identified. That is the real work, not a session's worth.
+
+### The cheaper move, and it is not more reverse engineering
+
+Reverse-engineering LML would answer it, and part of that is defensible: which
+game function it hooks is a fact about RDR2, not about LML, and is as much ours
+to find as anyone's. Copying its implementation is not -- it is closed source,
+this project is GPL-3 and public under the FusionFix umbrella, and the RDR2
+modding scene is small enough that everyone involved knows everyone.
+
+But the honest observation is that neither is necessary. Up to here the questions
+were "what does the game do", and measuring them ourselves was right. From here
+the question is "what format is a file in", and format knowledge is the thing a
+modding scene shares freely. Asking iAbokai, Tomasak or Lenny whether RPF8
+entries are individually compressed is a two-sentence answer for someone who has
+built one, and several sessions for this project to derive.
