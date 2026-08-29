@@ -2387,3 +2387,36 @@ the question is "what format is a file in", and format knowledge is the thing a
 modding scene shares freely. Asking iAbokai, Tomasak or Lenny whether RPF8
 entries are individually compressed is a two-sentence answer for someone who has
 built one, and several sessions for this project to derive.
+
+### Lenny's Mod Loader was looked at, and not disassembled
+
+Its licence says so outright:
+
+> You may not reverse engineer, decompile, or disassemble the Software.
+
+That settles it for this project. German law does carve out decompilation for
+interoperability, and does so in a way a licence term cannot simply waive -- but
+the carve-out only applies where the information is not otherwise readily
+available, and here it plainly is: the people who build these tools are in the
+same Discord as this project's own reports come from. A right that exists is not
+a reason to use it when asking works.
+
+**What the shipped documentation says, which is just reading:**
+
+```ini
+LogRpfInit=false
+DisableStreamFolder=false
+DisableReplaceFolder=false
+```
+
+`LogRpfInit` puts the intervention at **RPF initialisation** -- mount time, the
+loop already mapped at `+0x2B3DED8`. And the loader distinguishes two things a
+mod can do: `replace`, which substitutes an existing archive entry, and `stream`,
+which adds new files. The binary is called `vfs.asi`.
+
+**That sharpens the gap precisely.** `rebind` already points a name at a
+different entry, at mount time, in the same place. What it cannot do is make a
+*loose file on disk* addressable as an entry in the first place. The distance
+between this plugin and what a bundled fix would need is exactly `replace` --
+not a loader, not a manager, not the stream side, and not anything to do with
+mods a user installs.
