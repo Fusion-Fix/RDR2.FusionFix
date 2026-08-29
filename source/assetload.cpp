@@ -58,7 +58,18 @@ struct Slot {
     bool read;
     std::uintptr_t container;
     std::uintptr_t asset;
+    std::uint64_t size;
     std::uint8_t head[48];
+
+    // The first bytes of the loaded data itself.
+    //
+    // This is the question milestone two turns on. A RAGE resource file begins
+    // with a recognisable magic; if that magic is here, the block still holds
+    // raw file bytes and a substitution belongs exactly at this call. If it is
+    // absent, the pages have already been fixed up and the substitution has to
+    // happen further upstream, before whoever did that got to them.
+    bool data_read;
+    std::uint8_t data[32];
 };
 
 Slot g_ring[kRing]{};
@@ -95,8 +106,10 @@ void place_detour(std::uintptr_t store, std::uintptr_t index, std::uintptr_t res
         out.index = index;
         out.descriptor = resource;
         out.read = false;
+        out.data_read = false;
         out.container = 0;
         out.asset = 0;
+        out.size = 0;
         std::memset(out.head, 0, sizeof(out.head));
 
         std::uintptr_t container = 0;
@@ -106,7 +119,15 @@ void place_detour(std::uintptr_t store, std::uintptr_t index, std::uintptr_t res
             if (peek(container + 8, &asset, sizeof(asset))) {
                 out.asset = asset;
             }
+            const std::uintptr_t data_at = out.asset;
             out.read = peek(container, out.head, sizeof(out.head));
+            std::uint64_t size = 0;
+            if (peek(container + 0x20, &size, sizeof(size))) {
+                out.size = size;
+            }
+            if (data_at != 0) {
+                out.data_read = peek(data_at, out.data, sizeof(out.data));
+            }
         }
     }
     g_original(store, index, resource);
@@ -165,6 +186,18 @@ DWORD WINAPI drain(LPVOID) {
                          watched ? "<-- THE SACK CLIP" : "                 ", entry.index,
                          binding_of(entry.store, entry.index), entry.descriptor, entry.container,
                          entry.asset);
+            if (entry.data_read) {
+                std::string hex;
+                std::string text;
+                for (std::uint8_t b : entry.data) {
+                    char pair[4]{};
+                    std::snprintf(pair, sizeof(pair), "%02X", b);
+                    hex += pair;
+                    text.push_back(b >= 0x20 && b < 0x7F ? static_cast<char>(b) : '.');
+                }
+                logger::info("assetload:     {} bytes at 0x{:012X}: {}  |{}|", entry.size,
+                             entry.asset, hex, text);
+            }
             if (watched && entry.read) {
                 std::string hex;
                 for (std::uint8_t b : entry.head) {
