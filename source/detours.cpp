@@ -125,6 +125,7 @@ void report_now(std::uintptr_t module_base) {
         reinterpret_cast<const RuntimeFunction*>(module_base + dir.VirtualAddress);
     const std::size_t count = dir.Size / sizeof(RuntimeFunction);
     const std::vector<Module> modules = loaded_modules();
+    const Module* ours = owner_of(modules, reinterpret_cast<std::uintptr_t>(&report_now));
 
     logger::info("detours: walking {} function starts in RDR2.exe", count);
 
@@ -158,9 +159,16 @@ void report_now(std::uintptr_t module_base) {
 
         // A jump that stays inside the game is a tail call the compiler wrote,
         // not somebody's hook. Only a jump that leaves the module is a redirect.
+        // A target belonging to no module is a hooking library's trampoline,
+        // which MinHook allocates near the function it detours rather than
+        // inside any image. The first run reported ten of those as
+        // "<unmapped>" and they were all ours -- the data-file resolver,
+        // GetDevice, the metadata parser. Naming them costs one comparison and
+        // saves reading the list twice.
         const Module* owner = owner_of(modules, target);
         if (owner == nullptr) {
-            hits.push_back({at, target, "<unmapped>"});
+            hits.push_back({at, target, ours != nullptr ? "trampoline (probably " + ours->name + ")"
+                                                        : "trampoline (no module)"});
             continue;
         }
         if (owner->contains(module_base)) {

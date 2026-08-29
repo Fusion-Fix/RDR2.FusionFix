@@ -776,7 +776,19 @@ bool read_name(std::uintptr_t object, std::string* out) {
     if (length < 2 || length >= sizeof(text) || text[length] != 0) {
         return false;
     }
-    out->assign(reinterpret_cast<const char*>(text), length);
+
+    // An archive path, or just a string that happened to be there?
+    //
+    // The +0x68 pointer is a path for a packfile and something else for other
+    // objects in the same array, so a run with a mod loader installed reported
+    // 64 "new archives" with names like AudioMusicLevel and ConfigOnlineServices.
+    // Nothing had rested on it, because every id looked up so far was a real
+    // packfile -- but the count of mounted archives was inflated by it.
+    const std::string candidate(reinterpret_cast<const char*>(text), length);
+    if (candidate.find(":/") == std::string::npos && candidate.find(".rpf") == std::string::npos) {
+        return false;
+    }
+    out->assign(candidate);
     return true;
 }
 
