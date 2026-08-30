@@ -2935,3 +2935,74 @@ The last of those is the real question. If the offset is a position inside the
 packfile's own backing file, then a loose file has to be reachable as such --
 which is where the device redirect and this table meet, and where a design
 either exists or does not.
+
+### Where the table comes from: it is the file header, read verbatim
+
+`ParseHeader` is vtable slot `+0x250` at module `+0x25B260C` -- the same slot the
+census caught being called once on the camp archive, which is a pleasing
+cross-check on both findings. Found through the signature RageOpenRDR2 uses for
+it, decompiled from there.
+
+```c
+if (header[0] != 0x52504638) return 0;             // "RPF8"
+size  = header[1] * 0x18 + 0x110;                  // count * 24 + 0x110
+table = allocate(size);
+this[0x78] = table;
+read(device, table, size);                         // the rest of it, verbatim
+```
+
+So the table at `this+0x78` is not built. It **is** the archive's header, read
+off disk as one block: `0x110` bytes, then `count` entries of 24. That is why
+every accessor is a one-line load -- there is nothing to build.
+
+| header offset | meaning |
+|---|---|
+| `+0x00` | `RPF8` |
+| `+0x04` | entry count |
+| `+0x0C` (u16) | encryption key id |
+| `+0x110` | the entry array begins |
+
+**And the encryption is conditional:**
+
+```c
+if (keyId != 0xFF) {
+    if (!key_is_available(keyId)) return 0;
+    decrypt(entries, entries, count * 0x18 & 0xFFFFFFF0, keyId);
+}
+```
+
+`0xFF` means no decryption at all. An archive that names that key id carries a
+**plaintext table of contents**, which removes the obstacle this project recorded
+in August as "the TOC is encrypted on disk, so it can only be looked for in
+memory".
+
+**Better still, the game supports being handed a table.** The first parameter
+after the path is a caller-supplied header; when it is not null the function
+stores it as the table, checks the magic, and skips both the read and the
+decryption:
+
+```c
+this[0x78] = customHeader;
+if (customHeader[0] != 0x52504638) return 0;
+```
+
+That is the `customHeader` argument RageOpenRDR2's signature already names
+without using. A loader could hand the game a table of contents it built in
+memory.
+
+**One step runs in both paths and is not understood yet.** Before returning,
+`FUN_7ff76bfc414c` digests the first `0x10` bytes of the table and the whole
+entry array, then passes the first dword of the entry array, two results of that
+digest, `table+0x10` and the length `0x100` into a virtual on a global object.
+The region from `+0x10` to `+0x110` is exactly those `0x100` bytes.
+
+Whether that verifies the table, decrypts that 256-byte block, or registers the
+archive somewhere is not established, and it decides whether a hand-built table
+survives. It is the next thing to read, and it is the last thing between this and
+a design.
+
+**What the estimate looks like now.** Not an interface to implement and not a
+format to encrypt: a header to author, with a key id of `0xFF`, entries in a
+24-byte layout that is most of the way mapped, and a backing file the offsets at
+entry `+0x08` point into. The remaining unknowns are that digest step and the
+fields of the entry nobody has needed yet.
