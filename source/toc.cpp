@@ -38,6 +38,13 @@ struct Subject {
 };
 
 constexpr Subject kSubjects[] = {
+    // The widget archive the Blood Money update replaced. 457 entries against
+    // the base game's 401, and it is the only one of the two the game gives an
+    // image id -- so there is no base copy to point a slot back at, and the
+    // timer cannot be fixed the way the sack was. What this run is for is the
+    // entry index, which is the first thing a replacement would need.
+    {0x0048, "update widgets -- should hold countdown_timer"},
+
     {0x0C57, "patchPack001 component_models -- holds Micah's cloth today"},
     {0x0AC5, "metapeds_cutscene_m_r -- the alphabetical range that held it before"},
 };
@@ -146,6 +153,18 @@ struct Hunted {
 };
 
 constexpr Hunted kHunted[] = {
+    // The timer's placeholder, entry 8 in docs/ideas.md.
+    //
+    // Which spelling the archive stores is unknown, so all four go in: eight
+    // searches over 457 entries is nothing, and guessing one and missing has
+    // cost this project three separate hunts. The bare name's hash is the one
+    // recorded in August, and it comes out of this joaat unchanged, which is a
+    // check on both.
+    {"countdown_timer", 0x75A48961, -1},
+    {"countdown_timer.ymt", 0x4AECF6D9, -1},
+    {"core/countdown_timer", 0x16A0C629, -1},
+    {"core/countdown_timer.ymt", 0xD6B1A846, -1},
+
     {"cs_micahbell_ms1_coat_000", 0x016D243F, 0x00A},
     {"cs_micahbell_ms1_hair_000", 0xD713EBC7, 0x417},
     {"cs_micahbell_ms1_hair_001", 0x8505479B, 0x26E},
