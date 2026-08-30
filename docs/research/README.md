@@ -3205,3 +3205,33 @@ one now has a way to be asked.
 **And it was free.** The substituted path was one of the 33 the game probes for
 and does not find. Nothing was taken away; something was put where there had been
 nothing, which is why a wrong answer could not have broken anything.
+
+### Two runs spent looking for a mistake in the wrong place
+
+The follow-up question -- is our archive mounted, or only parsed -- came back
+twice as "our archive's vtable is outside RDR2.exe". Both times the object was
+captured in the `ParseHeader` detour and read forty-five seconds later, and both
+times I changed *where* the object was taken from: first `self + last * 8`, then
+`self`.
+
+Reading it at the moment of the call settled it in one run:
+
+```
+ours: this 0x000001133D31FF40, last 0, [this] 0x00007FF6C89B3AB0 -- inside RDR2.exe
+```
+
+`last` is **0**, so the two readings were the same address and the arithmetic was
+never the problem. The object is valid at the call, and `0x7FF6C89B3AB0` is the
+module base plus `0x3613AB0` -- the packfile vtable `packprobe` measured. So the
+archive we built is a genuine packfile to the game.
+
+It is freed or reused within the following forty-five seconds. The question was
+*when* to ask, not where, and two runs went into not asking it.
+
+**The right way to ask does not involve remembering a pointer at all.** An
+archive the game has mounted is in the image array, at the index that *is* its
+image id, for as long as it stays mounted. Each object's table is at `+0x78`, and
+the table is the file header -- magic, entry count and key id in the first
+fourteen bytes. So the whole question is a read: walk the array, find the entry
+whose table says `RPF8`, one entry, key `0x00FF`. Ours is the only archive that
+can say all three.

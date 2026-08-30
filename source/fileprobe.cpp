@@ -13,7 +13,6 @@
 #include <unordered_set>
 #include <vector>
 
-#include "assetstore.h"
 #include "log.h"
 #include "mem.h"
 #include "rpf8.h"
@@ -144,92 +143,15 @@ std::uintptr_t get_attributes_detour(std::uintptr_t device, const char* path) {
 // filesystem one, and only our archive reports key 0x00FF with a single entry.
 // `shaders_x64.rpf` is the other 0xFF archive and has four; `rowpack_0.rpf` has
 // one entry but a real key.
-std::atomic<std::uintptr_t> g_ours_object{0};
 std::uintptr_t g_module_base = 0;
 
-// The three toc.cpp established, in byte offsets rather than indices.
-constexpr std::size_t kImageIdSlot = 0x1D8;
-constexpr std::size_t kCountSlot = 0x280;
-
-using ImageIdFn = std::uint32_t (*)(void*);
-using CountFn = std::uint32_t (*)(void*);
-
-bool call_u32(std::uintptr_t function, void* object, std::uint32_t* out) {
+bool read_u32_guarded(std::uintptr_t from, std::uint32_t* out) {
     __try {
-        *out = reinterpret_cast<CountFn>(function)(object);
+        *out = *reinterpret_cast<std::uint32_t*>(from);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-}
-
-DWORD WINAPI ask_the_object(LPVOID) {
-    // Late enough that mounting has finished, early enough to be in the same
-    // session as the ParseHeader line it follows up on.
-    Sleep(45 * 1000);
-
-    const std::uintptr_t object = g_ours_object.load(std::memory_order_relaxed);
-    if (object == 0) {
-        logger::info("fileprobe: our archive was never parsed this run -- nothing to ask");
-        return 0;
-    }
-
-    std::uintptr_t vtable = 0;
-    if (!assetstore::read_pointer(object, &vtable)) {
-        logger::info("fileprobe: our archive's vtable pointer could not be read");
-        return 0;
-    }
-    const mem::Region module = mem::main_module();
-    if (!module.contains(vtable)) {
-        logger::info("fileprobe: our archive's vtable is outside RDR2.exe -- not calling");
-        return 0;
-    }
-
-    std::uintptr_t count_fn = 0;
-    std::uintptr_t id_fn = 0;
-    if (!assetstore::read_pointer(vtable + kCountSlot, &count_fn) ||
-        !assetstore::read_pointer(vtable + kImageIdSlot, &id_fn)) {
-        logger::info("fileprobe: our archive's vtable could not be read");
-        return 0;
-    }
-
-    // The count first, because we already know the answer. A wrong object or a
-    // wrong calling convention then shows up as a mismatched integer rather than
-    // as a crash inside the call after it.
-    std::uint32_t count = 0;
-    if (!call_u32(count_fn, reinterpret_cast<void*>(object), &count)) {
-        logger::info("fileprobe: asking our archive for its entry count faulted");
-        return 0;
-    }
-    if (count != 1) {
-        logger::info("fileprobe: our archive reports {} entries, not 1 -- wrong object, stopping",
-                     count);
-        return 0;
-    }
-
-    std::uint32_t image = 0;
-    if (!call_u32(id_fn, reinterpret_cast<void*>(object), &image)) {
-        logger::info("fileprobe: asking our archive for its image id faulted");
-        return 0;
-    }
-    logger::info("fileprobe: our archive answers as image {:04X} with {} entry", image, count);
-
-    // And the proof it is registered rather than merely willing to say so: the
-    // game's own image array should point back at this object under that id.
-    constexpr std::uintptr_t kImageArray = 0x5431A20;
-    std::uintptr_t array = 0;
-    std::uintptr_t registered = 0;
-    if (assetstore::read_pointer(g_module_base + kImageArray, &array) && array != 0 &&
-        assetstore::read_pointer(array + static_cast<std::uintptr_t>(image) * 8, &registered)) {
-        if (registered == object) {
-            logger::info("fileprobe:   and the image array holds it at that id -- it is mounted,");
-            logger::info("fileprobe:   so a store slot can be pointed at ({:04X} << 16) | 0", image);
-        } else {
-            logger::info("fileprobe:   but the image array holds 0x{:016X} at that id, not us",
-                         registered);
-        }
-    }
-    return 0;
 }
 
 bool read_pointer_guarded(std::uintptr_t from, std::uintptr_t* out) {
@@ -239,6 +161,80 @@ bool read_pointer_guarded(std::uintptr_t from, std::uintptr_t* out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+DWORD WINAPI ask_the_object(LPVOID) {
+    // Late enough that mounting has finished.
+    Sleep(45 * 1000);
+
+    // No remembered pointer, and no calls.
+    //
+    // The captured object was valid at the moment of the call -- its vtable read
+    // as the packfile vtable packprobe measured -- and unreadable forty-five
+    // seconds later, so it is freed or reused in between. Two runs went into
+    // that, both looking for the mistake in the wrong place.
+    //
+    // The image array does not have that problem: an archive the game mounted is
+    // in it, at the index that *is* its image id, for as long as it stays
+    // mounted. And the whole question can be answered by reading, because each
+    // object's table is at +0x78 and the table is the file header -- magic,
+    // entry count and key id, all in the first fourteen bytes.
+    //
+    // Ours is the one with key 0x00FF and a single entry. shaders_x64.rpf is the
+    // other 0xFF archive and has four entries; rowpack_0.rpf has one entry and a
+    // real key.
+    constexpr std::uintptr_t kImageArray = 0x5431A20;
+    constexpr std::uintptr_t kArrayLength = 0x1C67A6C;
+    constexpr std::uint32_t kRpf8 = 0x52504638;
+    constexpr std::uint32_t kMaxImages = 0x4000;
+
+    std::uintptr_t array = 0;
+    if (!read_pointer_guarded(g_module_base + kImageArray, &array) || array == 0) {
+        logger::info("fileprobe: the image array could not be read");
+        return 0;
+    }
+
+    std::uint32_t length = 0;
+    if (!read_u32_guarded(g_module_base + kArrayLength, &length) || length == 0 ||
+        length > kMaxImages) {
+        length = kMaxImages;
+    }
+
+    std::uint32_t mounted = 0;
+    std::uint32_t found = kMaxImages;
+    for (std::uint32_t i = 0; i < length; ++i) {
+        std::uintptr_t object = 0;
+        if (!read_pointer_guarded(array + static_cast<std::uintptr_t>(i) * 8, &object) ||
+            object == 0) {
+            continue;
+        }
+        std::uintptr_t table = 0;
+        if (!read_pointer_guarded(object + 0x78, &table) || table == 0) {
+            continue;
+        }
+        std::uint32_t magic = 0;
+        std::uint32_t count = 0;
+        std::uint32_t key_and_version = 0;
+        if (!read_u32_guarded(table, &magic) || magic != kRpf8 ||
+            !read_u32_guarded(table + 4, &count) ||
+            !read_u32_guarded(table + 0x0C, &key_and_version)) {
+            continue;
+        }
+        ++mounted;
+        const std::uint16_t key = static_cast<std::uint16_t>(key_and_version & 0xFFFF);
+        if (key == 0x00FF && count == 1) {
+            found = i;
+        }
+    }
+
+    logger::info("fileprobe: {} mounted archive(s) in the image array", mounted);
+    if (found == kMaxImages) {
+        logger::info("fileprobe: ours is NOT among them -- accepted at parse, not mounted");
+        return 0;
+    }
+    logger::info("fileprobe: ours is mounted as image {:04X}", found);
+    logger::info("fileprobe:   so a store slot can be pointed at ({:04X} << 16) | 0", found);
+    return 0;
 }
 
 // Separate, and only PODs in it: MSVC refuses __try in a function that also has
@@ -287,8 +283,6 @@ std::uintptr_t parse_header_detour(std::uintptr_t self, const char* path, std::u
     // By what it says about itself, not by its path -- see above.
     const bool ours = read && key == 0x00FF && count == 1;
     if (ours) {
-        g_ours_object.store(self, std::memory_order_relaxed);
-
         // Read here, while the object is certainly alive.
         //
         // Two runs have now come back "vtable is outside RDR2.exe" -- first with
