@@ -13,6 +13,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "assetstore.h"
 #include "log.h"
 #include "mem.h"
 #include "rpf8.h"
@@ -118,6 +119,110 @@ std::uintptr_t get_attributes_detour(std::uintptr_t device, const char* path) {
     return g_get_attributes(device, substitute(path));
 }
 
+// Question two: is the thing we mounted an archive, or only a parsed header?
+//
+// Mounting means the loop at +0x2B3DED8 walked the entries and handed each one
+// `(imageId << 16) | i`. If our archive got an image id, a store slot can be
+// pointed at it -- and that half already ships, twice. If it did not, "accepted"
+// and "mounted" are different words and it is worth knowing early.
+//
+// The object is captured here rather than hunted for later. ParseHeader stores
+// the table at `param_6 * 8 + param_1 + 0x78`, so the packfile sub-object is at
+// `param_1 + param_6 * 8`, and that is what the virtuals below are called on.
+//
+// Identified by what it says about itself rather than by its path: the path
+// arrives here in `platform:/...` form while the substitution is keyed on the
+// filesystem one, and only our archive reports key 0x00FF with a single entry.
+// `shaders_x64.rpf` is the other 0xFF archive and has four; `rowpack_0.rpf` has
+// one entry but a real key.
+std::atomic<std::uintptr_t> g_ours_object{0};
+std::uintptr_t g_module_base = 0;
+
+// The three toc.cpp established, in byte offsets rather than indices.
+constexpr std::size_t kImageIdSlot = 0x1D8;
+constexpr std::size_t kCountSlot = 0x280;
+
+using ImageIdFn = std::uint32_t (*)(void*);
+using CountFn = std::uint32_t (*)(void*);
+
+bool call_u32(std::uintptr_t function, void* object, std::uint32_t* out) {
+    __try {
+        *out = reinterpret_cast<CountFn>(function)(object);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+DWORD WINAPI ask_the_object(LPVOID) {
+    // Late enough that mounting has finished, early enough to be in the same
+    // session as the ParseHeader line it follows up on.
+    Sleep(45 * 1000);
+
+    const std::uintptr_t object = g_ours_object.load(std::memory_order_relaxed);
+    if (object == 0) {
+        logger::info("fileprobe: our archive was never parsed this run -- nothing to ask");
+        return 0;
+    }
+
+    std::uintptr_t vtable = 0;
+    if (!assetstore::read_pointer(object, &vtable)) {
+        logger::info("fileprobe: our archive's vtable pointer could not be read");
+        return 0;
+    }
+    const mem::Region module = mem::main_module();
+    if (!module.contains(vtable)) {
+        logger::info("fileprobe: our archive's vtable is outside RDR2.exe -- not calling");
+        return 0;
+    }
+
+    std::uintptr_t count_fn = 0;
+    std::uintptr_t id_fn = 0;
+    if (!assetstore::read_pointer(vtable + kCountSlot, &count_fn) ||
+        !assetstore::read_pointer(vtable + kImageIdSlot, &id_fn)) {
+        logger::info("fileprobe: our archive's vtable could not be read");
+        return 0;
+    }
+
+    // The count first, because we already know the answer. A wrong object or a
+    // wrong calling convention then shows up as a mismatched integer rather than
+    // as a crash inside the call after it.
+    std::uint32_t count = 0;
+    if (!call_u32(count_fn, reinterpret_cast<void*>(object), &count)) {
+        logger::info("fileprobe: asking our archive for its entry count faulted");
+        return 0;
+    }
+    if (count != 1) {
+        logger::info("fileprobe: our archive reports {} entries, not 1 -- wrong object, stopping",
+                     count);
+        return 0;
+    }
+
+    std::uint32_t image = 0;
+    if (!call_u32(id_fn, reinterpret_cast<void*>(object), &image)) {
+        logger::info("fileprobe: asking our archive for its image id faulted");
+        return 0;
+    }
+    logger::info("fileprobe: our archive answers as image {:04X} with {} entry", image, count);
+
+    // And the proof it is registered rather than merely willing to say so: the
+    // game's own image array should point back at this object under that id.
+    constexpr std::uintptr_t kImageArray = 0x5431A20;
+    std::uintptr_t array = 0;
+    std::uintptr_t registered = 0;
+    if (assetstore::read_pointer(g_module_base + kImageArray, &array) && array != 0 &&
+        assetstore::read_pointer(array + static_cast<std::uintptr_t>(image) * 8, &registered)) {
+        if (registered == object) {
+            logger::info("fileprobe:   and the image array holds it at that id -- it is mounted,");
+            logger::info("fileprobe:   so a store slot can be pointed at ({:04X} << 16) | 0", image);
+        } else {
+            logger::info("fileprobe:   but the image array holds 0x{:016X} at that id, not us",
+                         registered);
+        }
+    }
+    return 0;
+}
+
 // Separate, and only PODs in it: MSVC refuses __try in a function that also has
 // objects needing unwinding, and the detour below builds log strings.
 bool read_table_fields(std::uintptr_t self, std::uintptr_t which, std::uint16_t* key,
@@ -161,8 +266,11 @@ std::uintptr_t parse_header_detour(std::uintptr_t self, const char* path, std::u
     // run one. Masked, all 4768 of those calls returned 1.
     const unsigned verdict = static_cast<unsigned>(result & 0xFF);
 
-    const bool ours =
-        !g_substitute_for.empty() && path != nullptr && g_substitute_for == path;
+    // By what it says about itself, not by its path -- see above.
+    const bool ours = read && key == 0x00FF && count == 1;
+    if (ours) {
+        g_ours_object.store(self + last * 8, std::memory_order_relaxed);
+    }
 
     if (read) {
         logger::info("fileprobe: ParseHeader(\"{}\") key 0x{:04X}, {} entries -> {}{}",
@@ -304,6 +412,11 @@ void init(std::uintptr_t module_base) {
 
     g_substitute_for = wanted;
     g_substitute_with = mini.string();
+    g_module_base = module_base;
+    if (HANDLE handle = CreateThread(nullptr, 0, ask_the_object, nullptr, 0, nullptr)) {
+        CloseHandle(handle);
+    }
+
     logger::info("fileprobe: answering \"{}\"", g_substitute_for);
     logger::info("fileprobe:   with {}", g_substitute_with);
     logger::info("fileprobe:   watch for the ParseHeader line marked OURS");
