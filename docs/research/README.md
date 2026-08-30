@@ -2790,3 +2790,65 @@ what -- `ReadFile` opening, reading, sizing and closing through four other slots
 weeks of work someone else did and published. It is not reproduced here: the
 place to read it is `src/rdr2/rage/fiDevice.h` in that repository, and anything
 this project builds on it should be written here and the finding credited there.
+
+### The packfile census: 18 virtuals, and the load path really does go through them
+
+Run of 2026-08-30, three archives instrumented at once by giving each instance
+its own copy of its vtable. No crash -- RAGE does not appear to compare vtable
+pointers to tell object types apart, which was the risk.
+
+**One class.** All three report the same vtable at `+0x3613AB0` with **115
+slots**. So a packfile is one type with a large interface, against the roughly 40
+virtuals `fiDevice` is documented with in RageOpenRDR2.
+
+**Eighteen of the 115 are called, and the set is closed.** Four reports over
+three minutes, and the count never moved: 18 for `085B` and `0C57`, 20 for
+`0830` -- the two extra being `+0x250` and `+0x260`, called once each, which
+looks like enumeration rather than loading.
+
+**The ratios are exact, which is the part worth having.** `0C57` loaded 103
+entries; every count is that number or an exact multiple of it:
+
+| calls per entry | slots |
+|---|---|
+| 1x | `+0x060` `+0x098` `+0x170` `+0x1E8` `+0x1F0` `+0x270` `+0x290` `+0x2C0` `+0x360` `+0x370` `+0x378` |
+| 2x | `+0x2A0` (name of entry n) `+0x348` |
+| 3x | `+0x288` |
+| 4x | `+0x330` |
+| 5x | `+0x1C0` |
+| 10x | `+0x358` |
+| 12x | `+0x368` |
+
+`085B` with 79 entries and `0830` with 4 give the same multipliers. A fixed
+per-entry pattern that survives three archives and two orders of magnitude in
+volume is a call sequence, not a coincidence.
+
+**The pessimistic case is dead, and that was the point of running this.** The
+worry was that the streaming path reads packfile fields directly -- the mount
+loop demonstrably does, taking the name from `+0x48` and the image id from
+`+0x08` -- in which case a perfect vtable would buy nothing. Five thousand calls
+through eighteen virtuals says the load path goes through the interface.
+
+**Fifteen of the eighteen are the packfile's own code**, in one tight cluster
+from `+0x25AD9xx` to `+0x25B46xx`. The exceptions are `+0x098` at `+0x121940`,
+and `+0x1C0`/`+0x2C0` at `+0x19FC54`/`+0x19FD38` -- adjacent, so probably a pair
+of related base-class implementations.
+
+**One thing this census does not contain, and it matters.** The instances were
+instrumented *after* they were mounted, so nothing the mount loop asks is in
+these numbers. `+0x1D8` (image id) and `+0x280` (entry count) are known to be
+called there and appear nowhere here, which confirms the gap rather than leaving
+it in doubt. A custom packfile has to answer the mount questions as well, so the
+real surface is these eighteen plus a handful.
+
+**What it means for loose-file support**, which is the open question in
+RageOpenRDR2 and the only route to assets this project cannot otherwise reach:
+around twenty virtuals to implement, of which eleven are called once per entry
+and are therefore likely to be small. The two hot ones, `+0x358` at ten calls per
+entry and `+0x368` at twelve, are where the work is -- almost certainly the read
+and seek path, and the place any resource page layout would have to be answered
+correctly.
+
+Nothing here says how hard those two are. It does say the shape is an interface
+to implement rather than an object to counterfeit, which was the difference
+between "a few weekends" and "do not start".
