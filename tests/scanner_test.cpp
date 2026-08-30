@@ -25,6 +25,7 @@
 #include "log.h"
 #include "mem.h"
 #include "packprobe.h"
+#include "rpf8.h"
 
 namespace {
 
@@ -532,6 +533,65 @@ void test_counting_stub() {
           "and so does a slot below it");
 }
 
+// The RPF8 writer, checked against the one real archive we could decode.
+//
+// A wrong bit here produces a file the game silently declines, which in a test
+// that is about "does the game accept it" is the worst possible failure: it
+// would look like an answer. So the packing is checked both ways, and against
+// real numbers taken out of shaders_x64.rpf.
+void test_rpf8_writer() {
+    std::printf("rpf8 writer\n");
+
+    // shaders_x64.rpf entry 3, read off disk: qword 0x17071B886, which the
+    // game's own accessors decode to offset 368 and size 119,244,896.
+    constexpr std::uint64_t real = 0x17071B886ull;
+    check(rpf8::unpack_offset(real) == 368, "the offset of a real entry");
+    check(rpf8::unpack_size(real) == 119244896, "the size of a real entry");
+    check(rpf8::pack_location(368, 119244896) == real, "and packing them gives the bytes back");
+
+    check(rpf8::align16(0) == 0 && rpf8::align16(1) == 16 && rpf8::align16(16) == 16 &&
+              rpf8::align16(17) == 32,
+          "sizes round up to the 16-byte unit everything is measured in");
+
+    // A built archive has to decode with the same formulas the game uses.
+    const char payload[] = "not a real asset, just something to point an entry at";
+    unsigned char built[rpf8::size_for(sizeof(payload))]{};
+    const std::size_t written = rpf8::build_single(built, payload, sizeof(payload), 0xDEADBEEF);
+
+    check(written == rpf8::size_for(sizeof(payload)), "writes what it said it would");
+
+    std::uint32_t magic = 0;
+    std::memcpy(&magic, built, sizeof(magic));
+    check(magic == rpf8::kMagic, "magic");
+
+    std::uint32_t count = 0;
+    std::memcpy(&count, built + 4, sizeof(count));
+    check(count == 1, "one entry");
+
+    std::uint16_t key = 0;
+    std::memcpy(&key, built + 0x0C, sizeof(key));
+    check(key == 0x00FF, "header key id is the no-encryption sentinel");
+
+    const unsigned char* entry = built + rpf8::kHeaderSize;
+    check(entry[0x05] == 0xFF, "the entry is not encrypted either");
+    check((entry[0x07] & 1) == 0, "and its signature bit is clear");
+
+    std::uint64_t packed = 0;
+    std::memcpy(&packed, entry + 8, sizeof(packed));
+    const std::uint64_t off = rpf8::unpack_offset(packed);
+    const std::uint64_t sz = rpf8::unpack_size(packed);
+    check(off == rpf8::data_offset(1), "the data starts on the first 16-byte boundary after");
+    check(off % 16 == 0, "which is what makes the offset representable at all");
+    check(off + sz == written, "and the entry covers the file to its end");
+    check(std::memcmp(built + off, payload, sizeof(payload)) == 0, "the payload is where the"
+                                                                  " entry says it is");
+
+    std::uint64_t real_size = 0;
+    std::memcpy(&real_size, entry + 0x10, sizeof(real_size));
+    check(real_size == sizeof(payload), "the unpadded size is kept at +0x10");
+    check(real_size <= sz, "which is never larger than the padded one");
+}
+
 }  // namespace
 
 int main() {
@@ -544,6 +604,7 @@ int main() {
     test_frame_limit_schedule();
     test_single_instance();
     test_counting_stub();
+    test_rpf8_writer();
     test_logger_fallback();
     test_hunt();
     test_image_dump();

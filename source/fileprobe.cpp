@@ -1,0 +1,288 @@
+#include "fileprobe.h"
+
+#include <windows.h>
+
+#include <MinHook.h>
+
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+#include "log.h"
+#include "mem.h"
+#include "rpf8.h"
+
+namespace fileprobe {
+namespace {
+
+constexpr const char* kKnownVersion = "1.0.1491.50";
+
+// From RageOpenRDR2, checked against this build: each matches exactly once.
+constexpr const char* kOpenBulkSig =
+    "40 53 48 81 EC ? ? ? ? 49 8B D8 48 8D 4C 24 ? 4C 8B C2 BA ? ? ? ? E8 ? ? ? ? 48 83 64 24";
+constexpr const char* kGetFileSizeSig =
+    "48 81 EC ? ? ? ? 4C 8B C2 48 8D 4C 24 ? BA ? ? ? ? E8 ? ? ? ? 48 8B C8 4C 8D 44 24 ? 33 D2 "
+    "FF 15 ? ? ? ? 85 C0 75 ? 33 C0 EB ? 8B 44 24 3C";
+constexpr const char* kGetFileTimeSig =
+    "48 81 EC ? ? ? ? 4C 8B C2 48 8D 4C 24 ? BA ? ? ? ? E8 ? ? ? ? 48 8B C8 4C 8D 44 24 ? 33 D2 "
+    "FF 15 ? ? ? ? 85 C0 75 ? 33 C0 EB ? 8B 44 24 38";
+constexpr const char* kGetAttributesSig =
+    "48 89 5C 24 ? 57 48 81 EC ? ? ? ? 4C 8B C2 48 8D 4C 24 ? BA ? ? ? ? E8 ? ? ? ? 48 8B C8";
+
+// Ours, from the decompilation rather than from a signature: the one call site
+// RageOpenRDR2's own ParseHeader signature resolves to.
+constexpr std::uintptr_t kParseHeader = 0x25B260C;
+
+// Everything full width. A byte-sized argument declared as `int` truncated a
+// register and crashed the game once in this project already.
+using OpenBulkFn = std::uintptr_t (*)(std::uintptr_t, const char*, std::uintptr_t);
+using PathQueryFn = std::uintptr_t (*)(std::uintptr_t, const char*);
+using ParseHeaderFn = std::uintptr_t (*)(std::uintptr_t, const char*, std::uintptr_t,
+                                         std::uintptr_t, std::uintptr_t, std::uintptr_t);
+
+OpenBulkFn g_open_bulk = nullptr;
+PathQueryFn g_get_size = nullptr;
+PathQueryFn g_get_time = nullptr;
+PathQueryFn g_get_attributes = nullptr;
+ParseHeaderFn g_parse_header = nullptr;
+
+// What to answer with, and for which path. Empty means run one: watch only.
+std::string g_substitute_for;
+std::string g_substitute_with;
+
+// Paths are logged once each. The game asks for the same handful thousands of
+// times and a log of that is not a map, it is noise.
+std::mutex g_seen_lock;
+std::unordered_set<std::string> g_seen;
+std::atomic<unsigned long long> g_asked{0};
+
+constexpr std::size_t kMaxLogged = 400;
+
+void note(const char* what, const char* path) {
+    if (path == nullptr) {
+        return;
+    }
+    g_asked.fetch_add(1, std::memory_order_relaxed);
+
+    std::string key(what);
+    key += ' ';
+    key += path;
+
+    {
+        const std::lock_guard<std::mutex> lock(g_seen_lock);
+        if (g_seen.size() >= kMaxLogged || !g_seen.insert(key).second) {
+            return;
+        }
+    }
+    logger::info("fileprobe: {} {}", what, path);
+}
+
+// Only ever an exact match, and only for the one path the marker names.
+//
+// RageOpenRDR2 prepends `mods/` to everything and asks the filesystem whether
+// the result exists, which is the right design for a loader and the wrong one
+// for an experiment: it would substitute things nobody asked it to and any
+// crash would be unattributable.
+const char* substitute(const char* path) {
+    if (path == nullptr || g_substitute_for.empty()) {
+        return path;
+    }
+    if (g_substitute_for != path) {
+        return path;
+    }
+    return g_substitute_with.c_str();
+}
+
+std::uintptr_t open_bulk_detour(std::uintptr_t device, const char* path, std::uintptr_t out) {
+    note("OpenBulk", path);
+    return g_open_bulk(device, substitute(path), out);
+}
+
+std::uintptr_t get_size_detour(std::uintptr_t device, const char* path) {
+    note("GetFileSize", path);
+    return g_get_size(device, substitute(path));
+}
+
+std::uintptr_t get_time_detour(std::uintptr_t device, const char* path) {
+    note("GetFileTime", path);
+    return g_get_time(device, substitute(path));
+}
+
+std::uintptr_t get_attributes_detour(std::uintptr_t device, const char* path) {
+    note("GetAttributes", path);
+    return g_get_attributes(device, substitute(path));
+}
+
+// Separate, and only PODs in it: MSVC refuses __try in a function that also has
+// objects needing unwinding, and the detour below builds log strings.
+bool read_table_fields(std::uintptr_t self, std::uint16_t* key, std::uint32_t* count) {
+    __try {
+        const std::uintptr_t table = *reinterpret_cast<std::uintptr_t*>(self + 0x78);
+        if (table == 0) {
+            return false;
+        }
+        *count = *reinterpret_cast<std::uint32_t*>(table + 4);
+        *key = *reinterpret_cast<std::uint16_t*>(table + 0x0C);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The whole point of the exercise.
+//
+// Logs what the archive said about itself and what the game decided. The key id
+// and entry count come out of the header the function is about to read, so they
+// are read afterwards, from the object, rather than guessed beforehand.
+std::uintptr_t parse_header_detour(std::uintptr_t self, const char* path, std::uintptr_t read_header,
+                                   std::uintptr_t custom_header, std::uintptr_t info,
+                                   std::uintptr_t last) {
+    const std::uintptr_t result =
+        g_parse_header(self, path, read_header, custom_header, info, last);
+
+    std::uint32_t count = 0;
+    std::uint16_t key = 0;
+    const bool read = read_table_fields(self, &key, &count);
+
+    const bool ours =
+        !g_substitute_for.empty() && path != nullptr && g_substitute_for == path;
+
+    if (read) {
+        logger::info("fileprobe: ParseHeader(\"{}\") key 0x{:04X}, {} entries -> {}{}",
+                     path != nullptr ? path : "<null>", key, count, result,
+                     ours ? "     <- OURS" : "");
+    } else {
+        logger::info("fileprobe: ParseHeader(\"{}\") -> {}, table not readable{}",
+                     path != nullptr ? path : "<null>", result, ours ? "     <- OURS" : "");
+    }
+    return result;
+}
+
+bool hook_one(const std::vector<mem::NamedRegion>& sections, const char* signature, void* detour,
+              void** original, const char* name) {
+    const auto pattern = mem::parse_pattern(signature);
+    if (!pattern) {
+        logger::info("fileprobe: {} -- malformed signature", name);
+        return false;
+    }
+    std::vector<std::uintptr_t> hits;
+    for (const auto& [section, region] : sections) {
+        mem::find_all(region, *pattern, hits);
+    }
+    if (hits.size() != 1) {
+        logger::info("fileprobe: {} matched {} time(s), need 1", name, hits.size());
+        return false;
+    }
+    auto* target = reinterpret_cast<void*>(hits.front());
+    if (MH_CreateHook(target, detour, original) != MH_OK || MH_EnableHook(target) != MH_OK) {
+        logger::info("fileprobe: {} -- hooking failed", name);
+        return false;
+    }
+    logger::info("fileprobe: {} hooked at module +0x{:X}", name, hits.front() - mem::main_module().base);
+    return true;
+}
+
+// Writes the archive we want the game's opinion of.
+bool write_mini_archive(const std::filesystem::path& where, std::string& error) {
+    const char payload[] =
+        "RDR2.FusionFix -- one entry, no encryption, no signature. If ParseHeader accepted the "
+        "archive holding this, a file provider is possible.";
+
+    std::vector<unsigned char> bytes(rpf8::size_for(sizeof(payload)));
+    const std::size_t written =
+        rpf8::build_single(bytes.data(), payload, sizeof(payload), 0x46465850);
+
+    std::ofstream out(where, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        error = "could not be opened for writing";
+        return false;
+    }
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(written));
+    if (!out) {
+        error = "could not be written";
+        return false;
+    }
+    return true;
+}
+
+// One line: the path to answer with ours.
+bool read_marker(std::string& path) {
+    std::filesystem::path marker = logger::path();
+    if (marker.empty()) {
+        return false;
+    }
+    marker.replace_filename(L"substitute.txt");
+    std::ifstream in(marker);
+    if (!in) {
+        logger::info("fileprobe: no {} -- watching only, substituting nothing",
+                     marker.string());
+        return false;
+    }
+    std::getline(in, path);
+    while (!path.empty() && (path.back() == '\r' || path.back() == ' ')) {
+        path.pop_back();
+    }
+    return !path.empty();
+}
+
+}  // namespace
+
+void init(std::uintptr_t module_base) {
+#ifndef RDR2FF_PROBES
+    (void)module_base;
+#else
+    const std::string version = mem::main_module_version();
+    if (version != kKnownVersion) {
+        logger::info("fileprobe: RDR2.exe is {} and these offsets are only known for {}",
+                     version.empty() ? "<unknown>" : version, kKnownVersion);
+        return;
+    }
+
+    const mem::Region module = mem::main_module();
+    const std::vector<mem::NamedRegion> sections = mem::executable_sections(module);
+
+    hook_one(sections, kOpenBulkSig, reinterpret_cast<void*>(&open_bulk_detour),
+             reinterpret_cast<void**>(&g_open_bulk), "OpenBulk");
+    hook_one(sections, kGetFileSizeSig, reinterpret_cast<void*>(&get_size_detour),
+             reinterpret_cast<void**>(&g_get_size), "GetFileSize");
+    hook_one(sections, kGetFileTimeSig, reinterpret_cast<void*>(&get_time_detour),
+             reinterpret_cast<void**>(&g_get_time), "GetFileTime");
+    hook_one(sections, kGetAttributesSig, reinterpret_cast<void*>(&get_attributes_detour),
+             reinterpret_cast<void**>(&g_get_attributes), "GetAttributes");
+
+    auto* parse = reinterpret_cast<void*>(module_base + kParseHeader);
+    if (MH_CreateHook(parse, reinterpret_cast<void*>(&parse_header_detour),
+                      reinterpret_cast<void**>(&g_parse_header)) == MH_OK &&
+        MH_EnableHook(parse) == MH_OK) {
+        logger::info("fileprobe: ParseHeader hooked at module +0x{:X}", kParseHeader);
+    } else {
+        logger::info("fileprobe: ParseHeader -- hooking failed, which is the one that matters");
+    }
+
+    std::string wanted;
+    if (!read_marker(wanted)) {
+        return;
+    }
+
+    std::filesystem::path mini = logger::path();
+    mini.replace_filename(L"mini.rpf");
+    std::string error;
+    if (!write_mini_archive(mini, error)) {
+        logger::info("fileprobe: {} {}", mini.string(), error);
+        return;
+    }
+
+    g_substitute_for = wanted;
+    g_substitute_with = mini.string();
+    logger::info("fileprobe: answering \"{}\"", g_substitute_for);
+    logger::info("fileprobe:   with {}", g_substitute_with);
+    logger::info("fileprobe:   watch for the ParseHeader line marked OURS");
+#endif
+}
+
+}  // namespace fileprobe
