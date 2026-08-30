@@ -44,7 +44,7 @@ fifteen years of public reverse engineering: `CTimer`, `CPedIntelligence` and
 `CCamFollowVehicle` are named classes there with known layouts. None of that
 exists for RDR2.
 
-**Cheapest next step, and since 2026-08-30 it is one line.** `FrameRateLimit = 30`
+**Cheapest next step, and since 2026-08-30 it is one line.** `FpsLimit = 30`
 in the ini, then look at the cloth. Gone at 30 and present at 60 confirms
 the whole direction. Present at 30 as well kills the idea before anyone writes a
 line.
@@ -527,7 +527,7 @@ explanation, and the measurement agreed with none of them.
 ## 14. A frame rate limiter in the ini -- done
 
 Requested by rschi on 2026-08-27, after the one in `GTAIV.EFLC.FusionFix`, and
-built on 2026-08-30 as `FrameRateLimit`. Off by default, 20 to 1000 otherwise,
+built on 2026-08-30 as `FpsLimit`, under `[FRAMELIMIT]` and named after the GTA IV fix's own key. Off by default, 20 to 1000 otherwise,
 and a value outside that range is refused with a log line rather than clamped.
 
 **Why it belongs here rather than in a general-purpose tool.** An external

@@ -35,6 +35,7 @@
 #include "frametick.h"
 #include "framing.h"
 #include "hunt.h"
+#include "instance.h"
 #include "log.h"
 #include "mem.h"
 #include "overlay.h"
@@ -623,7 +624,7 @@ DWORD WINAPI worker(LPVOID) {
         // display because an unrelated signature missed is not a setting, it is
         // a trap.
         frametick::init(mem::executable_sections(module));
-        framelimit::init(config::current().frame_rate_limit);
+        framelimit::init(config::current().fps_limit);
         if (framelimit::active()) {
             frametick::on_frame(&framelimit::tick);
         }
@@ -815,6 +816,12 @@ DWORD WINAPI worker(LPVOID) {
         // weight triggers the report.
         bool in_cutscene = false;
         DWORD last_periodic = GetTickCount();
+
+        // Late on purpose. We were loaded first, so at startup a second copy may
+        // not exist yet; ten seconds in, the loader is done and the module list
+        // is the truth.
+        const DWORD duplicates_due = GetTickCount() + 10 * 1000;
+        bool duplicates_checked = false;
 
         // Once per session, inside an established cutscene: who reads the field
         // of view of the camera that is being rendered?
@@ -1199,6 +1206,10 @@ DWORD WINAPI worker(LPVOID) {
                     overlay::report(module.base);
                 }
             }
+            if (!duplicates_checked && GetTickCount() >= duplicates_due) {
+                duplicates_checked = true;
+                instance::report_duplicates(g_self);
+            }
             if ((uibox::found() || overlay::found()) &&
                 GetTickCount() - last_periodic > 60 * 1000) {
                 last_periodic = GetTickCount();
@@ -1250,6 +1261,20 @@ extern "C"
             // First thing, before anything can fail: proof of load that survives an
             // unwritable game folder, a missing thread, or a crash further down.
             OutputDebugStringA("[RDR2.FusionFix] InitializeASI\n");
+
+            // Before the log, and that is the point.
+            //
+            // logger::open truncates. A second copy of this plugin that got as
+            // far as opening the log would wipe the first one's record of what
+            // it did -- which is how a duplicate install cost a session to find
+            // on 2026-08-30. The loser stops here: no log, no config, no hooks,
+            // no worker. The winner names it a few seconds later, from the loop,
+            // once the loader has finished loading everybody.
+            if (!instance::claim()) {
+                OutputDebugStringA("[RDR2.FusionFix] another copy is already running in this"
+                                   " process -- standing down\n");
+                return;
+            }
 
             // On a thread, because worker() does not return.
             //

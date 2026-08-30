@@ -42,12 +42,15 @@ struct Settings {
     // says so in the log every time it is false.
     bool datafile_redirects = true;
 
-    // Frames per second, or 0 for no cap, which is the default.
+    // FpsLimit, in the [FRAMELIMIT] section: frames per second, or 0 for no cap,
+    // which is the default. Named after GTAIV.EFLC.FusionFix's key of the same
+    // name, since a user coming from that one should not have to learn a second
+    // vocabulary for the same setting.
     //
     // Not a boolean, and the first setting here that is not. Anything outside
     // 20..1000 is refused rather than clamped: a number that far out is a typo,
     // and honouring half of a typo hides it.
-    int frame_rate_limit = 0;
+    int fps_limit = 0;
 
     // Skip the legal screen on startup.
     //

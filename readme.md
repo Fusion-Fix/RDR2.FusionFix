@@ -200,8 +200,8 @@ during play.
 <summary><b>Frame rate limit</b> — capped from inside the game's own loop</summary>
 
 ```ini
-[MAIN]
-FrameRateLimit = 60
+[FRAMELIMIT]
+FpsLimit = 60
 ```
 
 `0`, the default, leaves the frame rate alone. Any value from 20 to 1000 caps it.

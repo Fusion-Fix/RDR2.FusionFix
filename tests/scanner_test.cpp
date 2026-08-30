@@ -21,6 +21,7 @@
 #include "framelimit.h"
 #include "framing.h"
 #include "hunt.h"
+#include "instance.h"
 #include "log.h"
 #include "mem.h"
 
@@ -475,6 +476,20 @@ void test_frame_limit_schedule() {
     check(adrift.next == 21000, "and the schedule restarts from now");
 }
 
+// The duplicate-install guard.
+//
+// Two copies of this plugin in one process fought over the camera on 2026-08-30
+// and the log said nothing about it. The claim is what stops that, so it is
+// worth one check that it actually refuses the second caller -- the failure mode
+// being a guard that returns true to everybody and looks installed.
+void test_single_instance() {
+    std::printf("single instance guard\n");
+
+    check(instance::claim(), "the first copy in a process claims it");
+    check(!instance::claim(), "a second copy in the same process is refused");
+    check(!instance::claim(), "and a third, so the claim is held rather than consumed");
+}
+
 }  // namespace
 
 int main() {
@@ -485,6 +500,7 @@ int main() {
     test_module_introspection();
     test_framing();
     test_frame_limit_schedule();
+    test_single_instance();
     test_logger_fallback();
     test_hunt();
     test_image_dump();

@@ -186,6 +186,7 @@ project "scanner_test"
       "tests/scanner_test.cpp",
       "source/mem.cpp",
       "source/log.cpp",
+      "source/instance.cpp",
       "source/dump.cpp",
       "source/hunt.cpp",
    }

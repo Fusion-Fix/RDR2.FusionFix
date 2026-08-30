@@ -139,14 +139,19 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
                 settings.skip_intro = parsed;
                 logger::info("config:   SkipIntro = {}", parsed ? "true" : "false");
             }
-        } else if (key == "frameratelimit") {
+        } else if (key == "fpslimit" || key == "frameratelimit") {
+            // The second spelling was the key's name for one afternoon before
+            // the ini was brought in line with GTAIV.EFLC.FusionFix. It is
+            // honoured and says so, rather than being silently ignored by a file
+            // that looks like it should work.
             int parsed = 0;
             if (parse_int(value, parsed)) {
-                settings.frame_rate_limit = parsed;
-                if (parsed == 0) {
-                    logger::info("config:   FrameRateLimit = 0 (uncapped)");
-                } else {
-                    logger::info("config:   FrameRateLimit = {}", parsed);
+                settings.fps_limit = parsed;
+                logger::info("config:   FpsLimit = {}{}", parsed,
+                             parsed == 0 ? " (uncapped)" : "");
+                if (key == "frameratelimit") {
+                    logger::info("config:     read from FrameRateLimit -- the key is called"
+                                 " FpsLimit now, under [FRAMELIMIT]");
                 }
             } else {
                 logger::info("config:   line {}: '{}' is not a whole number, leaving the frame",
