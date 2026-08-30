@@ -46,6 +46,7 @@
 #include "safearea.h"
 #include "uibox.h"
 #include "watchpoint.h"
+#include "widgetprobe.h"
 
 namespace {
 
@@ -608,6 +609,7 @@ DWORD WINAPI worker(LPVOID) {
         toc::init(module.base);
         packprobe::init(module.base);
         fileprobe::init(module.base);
+        widgetprobe::init(module.base);
 
         detours::init(module.base);
         assetload::init(module.base);
