@@ -3270,3 +3270,41 @@ One detail that would otherwise read as a negative: the game asks for this file
 both as `appdata0.rpf` and as `/appdata0.rpf`. The substitution now ignores a
 leading slash, because missing whichever form the mount happens to use would look
 like a result.
+
+### The game mounted an archive we built
+
+2026-08-30, 18:58, with the substitution pointed at `appdata0.rpf` -- a path the
+game probes for, does not find, and whose sibling `appdata0_update.rpf` holds
+image `0001`, so a baseline existed this time.
+
+```
+fileprobe: ParseHeader("appdata0.rpf") key 0x00FF, 1 entries -> 1     <- OURS
+device: "packcache:/appdata0.rpf"
+packfile: "packcache:/appdata0.rpf"
+...
+fileprobe: 818 mounted archive(s) in the image array
+fileprobe: ours is mounted as image 0001
+```
+
+**An RPF8 written by this project -- one entry, no encryption, no signature, no
+name table, 256 bytes of zeroes where a signature belongs -- is mounted by the
+game as a first-class archive with an image id.** It was given the `packcache:`
+mount point, the same one its sibling has, and the session ran on for another
+hundred seconds without complaint.
+
+The identification is by what the table says: `RPF8`, one entry, key `0x00FF`.
+`appdata0_update.rpf` has two entries and key `0x0044`; `shaders_x64.rpf` has
+four. Nothing else in the array can say all three.
+
+**What this closes.** Both halves of the mounting question. The signature is not
+enforced, and acceptance at parse is followed by registration as an image. The
+archive's id and its entry index are therefore available as
+`(image << 16) | index` -- which is exactly the value `write_stream_binding`
+writes, and that half has shipped twice.
+
+**What is left is one question and it is a different kind.** Whether an entry can
+be *loaded* out of such an archive. This one holds a line of prose under an
+invented name hash and nothing ever asked for it; a store pointed at it would try
+to build a clip dictionary out of a sentence. That needs a real asset as payload,
+and the honest next step is deciding where one comes from rather than writing
+more probe code.
