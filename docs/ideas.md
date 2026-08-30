@@ -136,12 +136,39 @@ It reads the value there, and writes a larger one. The vanilla figure is
 **692 MiB on 1.0.1491.50** -- the exact build this project targets -- and the mod
 defaults to 1400 MiB.
 
+**The signature and the value are confirmed, and it cost no play session.** The
+two unpacked images this project already keeps -- `RDR2.late.1.exe` and
+`RDR2.late.2.exe`, dumped from separate runs -- were searched directly on
+2026-08-30:
+
+```
+module +0x140ED7   imm32 = 725,614,592 = 692.00 MiB      one hit, both dumps
+```
+
+One match in a 121 MB image, at the same place in both, holding exactly the
+reported vanilla figure. So the signature is unique on 1.0.1491.50 and the
+immediate at +9 is the size. Neither had to be taken on trust.
+
 **One constraint decides whether this fits us at all.** The patch has to land
 before the allocation happens; the mod does it from `DllMain`. This plugin's
 worker retries for up to two minutes waiting for Arxan, which is far too late
 for a value the game reads once at startup. So this feature needs an early,
 one-shot patch on its own path -- which is the same problem Sergey's `callbacks`
 solves, and an argument for settling that question first.
+
+**That is now the only open question, and `heappool` measures it rather than
+arguing it.** It scans at the earliest moment the plugin exists -- from
+`InitializeASI`, before the worker thread and before the log is open -- records
+what it found, and scans again once the letterbox anchor proves Arxan has
+decrypted. Two lines in the log, and the answer is in the comparison:
+
+- found at load, right value: the patch belongs at that moment and is fifteen
+  lines
+- found only later: the bytes are encrypted at load, and this needs a foothold
+  the plugin does not have -- worth knowing before the fifteen lines, not after
+
+Reads only. Behind `--with-probes`, because a diagnostic that ships is a
+diagnostic somebody has to explain.
 
 Worth knowing before promising anything: on GTA V, exhausting the heap crashes.
 On RDR2 it appears to shift spawn priorities instead, so raising it may change

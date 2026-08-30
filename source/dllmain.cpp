@@ -34,6 +34,7 @@
 #include "framelimit.h"
 #include "frametick.h"
 #include "framing.h"
+#include "heappool.h"
 #include "hunt.h"
 #include "instance.h"
 #include "log.h"
@@ -559,6 +560,8 @@ DWORD WINAPI worker(LPVOID) {
     logger::info("RDR2.exe base 0x{:016X}, image size {} bytes ({:.1f} MB)", module.base,
                  module.size, static_cast<double>(module.size) / (1024.0 * 1024.0));
 
+    heappool::report_early();
+
     // Skipping the startup screens, if the ini asks for it.
     //
     // One hook on the function that resolves a flow link's target path, and
@@ -623,6 +626,10 @@ DWORD WINAPI worker(LPVOID) {
         // and was in Corrected mode. A cap that silently does nothing on a 16:9
         // display because an unrelated signature missed is not a setting, it is
         // a trap.
+        // Arxan is demonstrably done by here -- the letterbox anchor was found.
+        // The comparison against the load-time scan is the whole measurement.
+        heappool::probe_late();
+
         frametick::init(mem::executable_sections(module));
         framelimit::init(config::current().fps_limit);
         if (framelimit::active()) {
@@ -1275,6 +1282,14 @@ extern "C"
                                    " process -- standing down\n");
                 return;
             }
+
+            // The earliest moment this plugin exists, which is the whole point.
+            //
+            // The heap size is read once at startup, so whether it can be
+            // patched at all comes down to whether the instruction is findable
+            // now rather than two minutes from now. Reads only, says nothing --
+            // the log is not open yet. Costs one scan of the image, once.
+            heappool::probe_early();
 
             // On a thread, because worker() does not return.
             //

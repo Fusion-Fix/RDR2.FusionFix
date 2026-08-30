@@ -313,6 +313,36 @@ inline constexpr std::string_view kSecondLetterbox =
 inline constexpr std::size_t kSecondLetterboxDispOffset = 8;
 inline constexpr std::size_t kSecondLetterboxInsnEnd = 12;
 
+// The size of the game's main heap, as an immediate.
+//
+// Not ours: it is the whole of `HeapAdjusterRDR2` (GPL-3, as this is), which
+// reads the immediate here and writes a larger one. Reproduced rather than
+// pasted -- a signature is a description of the game's bytes, and there is
+// nothing else in that mod to copy.
+//
+//     75 ?            jnz     short
+//     41 B1 01        mov     r9b, 1
+//     45 33 C0        xor     r8d, r8d
+//     BA ? ? ? ?      mov     edx, <size in bytes>
+//     49 8B CE        mov     rcx, r14
+//
+// The reported vanilla figure is 692 MiB on 1.0.1491.50, which is the build this
+// project targets -- so the immediate read back is a check on the signature, not
+// just a number. If it is not 725,614,592 the match is somewhere else and
+// nothing should be written.
+//
+// The interesting part is *when* it can be found. The game reads this size once
+// at startup, so a patch has to land before that, and this plugin's worker waits
+// up to two minutes for Arxan to decrypt. The reference mod patches from
+// DllMain and works, which says the bytes are already readable then -- said
+// rather than measured, until now.
+inline constexpr std::string_view kHeapSize =
+    "75 ? 41 B1 01 45 33 C0 BA ? ? ? ? 49 8B CE";
+
+// Offset of the imm32 within the match, and the value expected to be there.
+inline constexpr std::size_t kHeapSizeImmOffset = 9;
+inline constexpr std::uint32_t kHeapSizeVanilla = 692u * 1024u * 1024u;
+
 // A function prologue, also taken from RDR2NoBlackBars.asi. Purpose still
 // unconfirmed; resolves to exactly one address on this build.
 inline constexpr std::string_view kUnknownPrologue =
