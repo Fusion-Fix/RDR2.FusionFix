@@ -903,7 +903,7 @@ different project with a different name.
 **Ultrawide support is wonky** -- that is this plugin's own subject, and the part
 rschi cares about is finished.
 
-## 17. A file provider for bundled fixes -- the hook point is known now
+## 17. A file provider for bundled fixes -- the mounting half is proved
 
 Decided on 2026-08-29 after the loader measurement. Not a mod loader, not a
 replacement for LML, and nothing a user installs mods into: a way for *this
@@ -916,6 +916,25 @@ all that category.
 over in this game -- `update:` is a mount point and `update_4.rpf` sits in the
 game root -- so the same name goes one level down, as `RDR2.FusionFix\update\`.
 Same idea, no ambiguity in a log.
+
+### Proved on 2026-08-30: the game mounts an archive we wrote
+
+Four questions were open when this entry was written. Three are answered.
+
+| question | answer |
+|---|---|
+| can the format be written without a key? | yes -- key id `0xFF` in the header and in each entry means no encryption, and Rockstar ships `shaders_x64.rpf` in exactly that state |
+| is the signature enforced? | no -- `ParseHeader` returned 1 for an archive with 256 zero bytes where the signature belongs |
+| does the game mount it? | yes -- `ours is mounted as image 0001`, with the `packcache:` mount point and a hundred seconds of ordinary play after it |
+| can an entry be loaded from it? | **not yet asked** |
+
+The fourth needs a real asset as payload; the one used so far is a line of prose
+under an invented name hash. Deciding where a genuine asset comes from is the
+next step, and it is a question about scope rather than about the engine.
+
+The full account, including two runs spent looking for a mistake in the wrong
+place and one path chosen without a baseline, is in
+[research/README.md](research/README.md).
 
 ### Where it hooks -- corrected on 2026-08-30, and it is not where four probes looked
 
