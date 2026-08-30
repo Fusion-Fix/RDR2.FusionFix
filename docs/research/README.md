@@ -3308,3 +3308,70 @@ invented name hash and nothing ever asked for it; a store pointed at it would tr
 to build a clip dictionary out of a sentence. That needs a real asset as payload,
 and the honest next step is deciding where one comes from rather than writing
 more probe code.
+
+### The timer's whole chain, in one run
+
+2026-08-30, 19:05. Three separate probes answered three halves of the same
+question, and they agree.
+
+**The store slot.** `storeprobe` found it under a spelling that had not been
+tried before:
+
+```
+store: "core/countdown_timer" -> hash 0x16A0C629, slot 423, flag 0x02
+store:     slot bytes 0000000000000000 0000000000000080 29C6A01600000000
+asset: "core/countdown_timer" slot 423 -- pointer 0x0, 0 reference(s), state 0
+```
+
+**This falsifies a claim in entry 8 of the ideas file.** It said none of the
+candidate names was in MetaDataStore under any obvious spelling. It is there, as
+`core/countdown_timer`, and the conclusion that the remaining route was
+"unattractive" rested partly on that. The spelling with the `core/` prefix was
+never tried.
+
+The slot is unloaded and unreferenced, which is exactly the state `rebind`
+requires before it will touch a binding.
+
+**The archive entry.** `toc`, pointed at image `0048`, found it by hash:
+
+```
+toc: 0048 confirms its id and reports 457 entries
+toc:   entry 027  29C6A01669660B00370000905E010010530A000000000000
+toc:   0048:027 +0x00  core/countdown_timer
+```
+
+Decoded with the formulas from `rpf8.h`:
+
+| field | value |
+|---|---|
+| `+0x00` name hash | `0x16A0C629`, which is `joaat("core/countdown_timer")` |
+| `+0x05` key id | **`0x66`** -- this entry is encrypted |
+| `+0x08` size | 880 bytes stored |
+| `+0x08` offset | `0x15E0` |
+| `+0x10` real size | 2643 bytes, so it is compressed as well |
+
+**And the two meet.** The slots around 423 map straight onto the archive's
+entries -- slot 399 is `0048:00F`, slot 400 is `0048:010`, and so on. The
+arithmetic is slot minus 384, so slot 423 is entry `0x027`, which is exactly
+where the hash hunt found the name. Two independent routes to the same index.
+
+### What that makes possible, and what it still needs
+
+The chain is complete: MetaDataStore slot 423 → `(0x0048 << 16) | 0x027` → the
+update's widget archive. Pointing that slot at an archive of ours is one line in
+the table `rebind` already ships, and the mounting half was proved earlier the
+same evening.
+
+What is missing is the payload. The game's own entry is encrypted with key `0x66`
+and compressed, 880 bytes for 2643 -- ours would be plaintext and uncompressed,
+which the format allows and `shaders_x64.rpf` demonstrates. But the bytes have to
+be a valid widget `.ymt` with the placeholder emptied, and that is a file
+somebody has to author rather than a number to work out.
+
+### One correction owed to storeprobe
+
+`kWidgetsImage` there is `0x0047`, and its note calls it "the anchor: 457 files".
+Image `0x0047` is `update:/x64/data/ui/startup_data.rpf`. The widget archive is
+`0x0048`, which `archives.txt` has said all along and which `toc` confirmed by
+asking the object for its own id. Off by one, and it should be corrected before
+anything is built on it.
