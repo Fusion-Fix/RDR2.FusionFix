@@ -3235,3 +3235,38 @@ the table is the file header -- magic, entry count and key id in the first
 fourteen bytes. So the whole question is a read: walk the array, find the entry
 whose table says `RPF8`, one entry, key `0x00FF`. Ours is the only archive that
 can say all three.
+
+### Parsed is not mounted, and 814 against 4125 says so
+
+The follow-up came back `ours is NOT among them -- accepted at parse, not
+mounted`, and the first reading of that was wrong. The same run parsed **4125
+distinct paths** and the image array held **814** archives. Parsed without an
+image id is the ordinary case here, by a factor of five, so our archive being
+absent from the array places it with three thousand others and settles nothing.
+
+Two further facts finish the point:
+
+- Real DLC packs do get image ids -- `dlcpacks:/patchpack001/dlc.rpf` is `004D`,
+  `opt001` is `004E`, twenty-five of them in `archives.txt`.
+- They arrive as `dlcpacks:/...`. Our substituted path came through `ParseHeader`
+  as `platform:/dlcPacks/ROWAssetPack/row.rpf`, which is a different mount point
+  and a different kind of thing.
+
+So the experiment had no baseline: nothing establishes that an archive at that
+path would become an image even if it were genuine. That is a design error in the
+choice of path, not a finding about the archive.
+
+**The path was still the right one for the question it was picked for.** It was
+chosen for the signature question, where being absent and harmless was exactly
+the point, and it answered that cleanly.
+
+**`appdata0.rpf` is the choice with a baseline.** The game probes for it and it is
+not there; its sibling `appdata0_update.rpf` is there and holds image `0001`. So
+an archive at that spot demonstrably becomes an image, and still nothing is
+displaced. If ours appears in the array, mounting works. If it does not, the
+reason is ours and not the path's.
+
+One detail that would otherwise read as a negative: the game asks for this file
+both as `appdata0.rpf` and as `/appdata0.rpf`. The substitution now ignores a
+leading slash, because missing whichever form the mount happens to use would look
+like a result.

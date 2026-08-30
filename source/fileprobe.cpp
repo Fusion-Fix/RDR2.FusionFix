@@ -92,7 +92,12 @@ const char* substitute(const char* path) {
     if (path == nullptr || g_substitute_for.empty()) {
         return path;
     }
-    if (g_substitute_for != path) {
+    // A leading slash and nothing else. The game asks for this one both ways --
+    // run one logged `appdata0.rpf` and `/appdata0.rpf` as separate paths -- and
+    // missing whichever form the mount actually uses would look like a negative
+    // result rather than a near miss.
+    const char* trimmed = (path[0] == '/' || path[0] == '\\') ? path + 1 : path;
+    if (g_substitute_for != trimmed) {
         return path;
     }
     return g_substitute_with.c_str();
@@ -370,11 +375,21 @@ bool write_mini_archive(const std::filesystem::path& where, std::string& error) 
 // That cost a session in August over `fov.txt` and there is no reason to spend
 // another one on the same thing.
 //
-// Chosen out of run one's 33 paths the game probes for and does not find, as the
-// one where answering costs nothing: a DLC pack whose absence is plainly the
-// normal state here. We are not taking anything away, we are putting something
-// where there was nothing.
-constexpr const char* kSubstituteDefault = "x64/dlcPacks/ROWAssetPack/row.rpf";
+// `x64/dlcPacks/ROWAssetPack/row.rpf` was the first choice and it answered the
+// question it was picked for: the game accepts a hand-built header. It could not
+// answer the next one, and that was a design error rather than a result. Our
+// archive was parsed and did not appear in the image array -- but 4125 distinct
+// paths were parsed in that run against 814 archives in the array, so parsed and
+// not imaged is the ordinary case and says nothing. Worse, the real DLC packs
+// arrive as `dlcpacks:/...` and hold image ids (patchpack001 is 004D), while
+// that path came through as `platform:/dlcPacks/...`. Different kind of thing,
+// no baseline, inconclusive by construction.
+//
+// `appdata0.rpf` is the better choice and costs no more. The game probes for it
+// and it is not there; its sibling `appdata0_update.rpf` **is** there and holds
+// image 0001. So a baseline exists -- an archive at that spot becomes an image
+// -- and still nothing is displaced.
+constexpr const char* kSubstituteDefault = "appdata0.rpf";
 
 // One line: the path to answer with ours. Overrides the default above.
 bool read_marker(std::string& path) {
