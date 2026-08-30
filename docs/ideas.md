@@ -524,12 +524,28 @@ collects itself during ordinary play.
 | session | crackled | endpoint | mix | period default / minimum |
 |---|---|---|---|---|
 | 2026-08-27 11:31 | no | Lautsprecher (ASUS Xonar Essence STX) | 48000 Hz, 2 ch, 32 bit float | 10.00 ms / 3.00 ms |
+| 2026-08-30 18:29 | **yes**, from the loading screen | Lautsprecher (ASUS Xonar Essence STX) | 48000 Hz, 2 ch, 32 bit float | 10.00 ms / 3.00 ms |
 
 Two active endpoints on this machine, the speakers and an S/PDIF pass-through,
 which is worth noting: a session that crackled because the pass-through had
 become default would show up in this table and nowhere else.
 
-One row proves nothing. The table earns its keep at the first row that says yes.
+**The first row that says yes arrived on 2026-08-30, and it is identical to the
+row that says no.** Same endpoint, same id, same mix format, same default and
+minimum period, both endpoints present in both sessions. Nothing on the Windows
+side distinguishes a session that crackles from one that does not.
+
+That closes step one with a negative, which is worth more than another six rows
+of the same. The device format, the endpoint choice and the period the system
+grants are all eliminated, and with them the tempting explanation that the
+S/PDIF pass-through had become default. Whatever is decided once at startup is
+decided inside the game, not in front of it.
+
+So the question moves to step two as written below: what the game *asks* for.
+`IAudioClient::Initialize` carries the share mode, the requested buffer duration
+and the format, and `GetBufferSize` reports what was actually granted. Two
+sessions of that, one of each kind, and the comparison is on the same footing as
+this one -- except one layer down, where the difference has to be.
 
 **Step two, if the Windows side agrees between a good run and a bad one:** the
 question moves to what the game asks for. RAGE uses XAudio2 over WASAPI, and

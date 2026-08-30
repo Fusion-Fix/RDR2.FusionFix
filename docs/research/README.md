@@ -3166,3 +3166,42 @@ Both are fixed. Neither changes a finding -- the verdicts were 1 either way --
 but a run-two line that said "table not readable" would have been read as an
 answer when it was a bug, and that is the failure this whole line of work has
 been trying to avoid.
+
+### Run two: the game accepted an archive we built
+
+2026-08-30, 18:29. The answer the whole line of work was waiting for:
+
+```
+fileprobe: ParseHeader("platform:/dlcPacks/ROWAssetPack/row.rpf") key 0x00FF, 1 entries -> 1
+```
+
+**A hand-built RPF8 -- unsigned, unencrypted, one entry, written by `rpf8.h` --
+is accepted at mount.** The 256 bytes where a signature belongs were zero.
+
+The identification is not in doubt. Exactly two archives in the whole session
+report key `0x00FF`: `shaders_x64.rpf` with its four entries, and this one with
+one. No shipped archive has that combination.
+
+And it was not a one-off parse that then fell over. The game resolved the path to
+a device, opened it, and opened it twice more over the following thirty seconds:
+
+```
+open: "platform:/dlcPacks/ROWAssetPack/row.rpf"  from device 0x000001F380808530
+```
+
+The session then ran on for another eighty seconds to the detour report at
+18:31:03 without a crash.
+
+**What this settles.** The signature computed in `ParseHeader` is not enforced
+there, and nothing consulted the verdict between mount and the end of the
+session. That was the last open question, and it was answered in one run for the
+price of one archive that nobody needed.
+
+**What it does not settle.** Whether an entry can be *loaded* from such an
+archive -- this one holds a line of text under a made-up name hash, and nothing
+ever asked for it. Mounting and streaming are different questions, and the second
+one now has a way to be asked.
+
+**And it was free.** The substituted path was one of the 33 the game probes for
+and does not find. Nothing was taken away; something was put where there had been
+nothing, which is why a wrong answer could not have broken anything.
