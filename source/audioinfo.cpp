@@ -5,12 +5,96 @@
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 
+#include <MinHook.h>
+
+#include <atomic>
 #include <string>
 
 #include "log.h"
 
 namespace audioinfo {
 namespace {
+
+// Step two: what the game asks for, rather than what Windows offers.
+//
+// Step one is closed with a negative. A session that crackled and one that did
+// not reported the same endpoint, the same id, the same mix format and the same
+// periods -- identical in every column, 2026-08-27 against 2026-08-30. So
+// nothing in front of the game distinguishes the two, and whatever is settled
+// once at startup is settled inside it.
+//
+// `IAudioClient::Initialize` is where that happens: it carries the share mode,
+// the buffer duration the caller wants and the format it wants it in, and
+// `GetBufferSize` reports what was actually granted. Asking the client for that
+// from inside the detour, right after the call succeeds, means one hook instead
+// of two and no chance of pairing the wrong request with the wrong answer.
+//
+// Slot 3 of the interface, hooked on the vtable of a client we activate
+// ourselves. Every IAudioClient from the same implementation shares it, so the
+// game's own client comes through here too -- the same trick comprobe used on
+// INetworkListManager, and the reason this needs no signature and no offset.
+using InitializeFn = HRESULT(STDMETHODCALLTYPE*)(IAudioClient*, AUDCLNT_SHAREMODE, DWORD,
+                                                 REFERENCE_TIME, REFERENCE_TIME,
+                                                 const WAVEFORMATEX*, LPCGUID);
+InitializeFn g_initialize = nullptr;
+
+// Bounded. The game initialises a handful of clients; a log line for each is a
+// record, a log line for every retry in a loop is noise.
+constexpr unsigned kMaxInitialiseLines = 12;
+std::atomic<unsigned> g_initialise_lines{0};
+
+const char* sample_kind(const WAVEFORMATEX* format);
+double to_ms(REFERENCE_TIME time);
+
+HRESULT STDMETHODCALLTYPE initialize_detour(IAudioClient* self, AUDCLNT_SHAREMODE mode,
+                                            DWORD flags, REFERENCE_TIME buffer,
+                                            REFERENCE_TIME periodicity,
+                                            const WAVEFORMATEX* format, LPCGUID session) {
+    const HRESULT hr = g_initialize(self, mode, flags, buffer, periodicity, format, session);
+
+    if (g_initialise_lines.fetch_add(1, std::memory_order_relaxed) < kMaxInitialiseLines) {
+        logger::info("audio: Initialize {}, flags 0x{:08X}, buffer {:.2f} ms, periodicity {:.2f} ms",
+                     mode == AUDCLNT_SHAREMODE_EXCLUSIVE ? "exclusive" : "shared",
+                     static_cast<unsigned>(flags), to_ms(buffer), to_ms(periodicity));
+        if (format != nullptr) {
+            logger::info("audio:   asked for {} Hz, {} channel(s), {} bit, {}",
+                         format->nSamplesPerSec, format->nChannels, format->wBitsPerSample,
+                         sample_kind(format));
+        }
+        if (SUCCEEDED(hr)) {
+            UINT32 frames = 0;
+            if (SUCCEEDED(self->GetBufferSize(&frames)) && format != nullptr &&
+                format->nSamplesPerSec != 0) {
+                logger::info("audio:   granted {} frames ({:.2f} ms)", frames,
+                             1000.0 * static_cast<double>(frames) /
+                                 static_cast<double>(format->nSamplesPerSec));
+            } else {
+                logger::info("audio:   granted {} frames", frames);
+            }
+        } else {
+            logger::info("audio:   refused, hr 0x{:08X}", static_cast<unsigned>(hr));
+        }
+    }
+    return hr;
+}
+
+// Hooked from a client of our own, which is never initialised -- so nothing
+// below is our own noise.
+void hook_initialize(IAudioClient* client) {
+    if (g_initialize != nullptr || client == nullptr) {
+        return;
+    }
+    auto** vtable = *reinterpret_cast<void***>(client);
+    void* target = vtable[3];
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&initialize_detour),
+                      reinterpret_cast<void**>(&g_initialize)) != MH_OK ||
+        MH_EnableHook(target) != MH_OK) {
+        logger::info("audio:   IAudioClient::Initialize could not be hooked");
+        g_initialize = nullptr;
+        return;
+    }
+    logger::info("audio:   watching IAudioClient::Initialize for what the game asks for");
+}
 
 // The device's display name, declared here rather than included.
 //
@@ -126,6 +210,8 @@ void report_default(IMMDeviceEnumerator* enumerator) {
     } else {
         logger::info("audio:   the device period could not be read");
     }
+
+    hook_initialize(client);
 
     client->Release();
     device->Release();
