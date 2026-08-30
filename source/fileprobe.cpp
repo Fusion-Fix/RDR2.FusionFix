@@ -222,7 +222,21 @@ bool write_mini_archive(const std::filesystem::path& where, std::string& error) 
     return true;
 }
 
-// One line: the path to answer with ours.
+// The path run two answers with our own archive.
+//
+// Compiled in rather than left to the marker file, because I cannot reliably
+// deliver a marker file: this assistant runs in an MSIX container, so a write to
+// %LOCALAPPDATA% lands in a private LocalCache the game process does not see.
+// That cost a session in August over `fov.txt` and there is no reason to spend
+// another one on the same thing.
+//
+// Chosen out of run one's 33 paths the game probes for and does not find, as the
+// one where answering costs nothing: a DLC pack whose absence is plainly the
+// normal state here. We are not taking anything away, we are putting something
+// where there was nothing.
+constexpr const char* kSubstituteDefault = "x64/dlcPacks/ROWAssetPack/row.rpf";
+
+// One line: the path to answer with ours. Overrides the default above.
 bool read_marker(std::string& path) {
     std::filesystem::path marker = logger::path();
     if (marker.empty()) {
@@ -231,8 +245,7 @@ bool read_marker(std::string& path) {
     marker.replace_filename(L"substitute.txt");
     std::ifstream in(marker);
     if (!in) {
-        logger::info("fileprobe: no {} -- watching only, substituting nothing",
-                     marker.string());
+        logger::info("fileprobe: no {}, using the compiled-in path", marker.string());
         return false;
     }
     std::getline(in, path);
@@ -278,7 +291,7 @@ void init(std::uintptr_t module_base) {
 
     std::string wanted;
     if (!read_marker(wanted)) {
-        return;
+        wanted = kSubstituteDefault;
     }
 
     std::filesystem::path mini = logger::path();
