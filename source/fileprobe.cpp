@@ -126,9 +126,18 @@ std::uintptr_t get_attributes_detour(std::uintptr_t device, const char* path) {
 // pointed at it -- and that half already ships, twice. If it did not, "accepted"
 // and "mounted" are different words and it is worth knowing early.
 //
-// The object is captured here rather than hunted for later. ParseHeader stores
-// the table at `param_6 * 8 + param_1 + 0x78`, so the packfile sub-object is at
-// `param_1 + param_6 * 8`, and that is what the virtuals below are called on.
+// The object is `param_1`, and only the table pointer is indexed.
+//
+// I got this wrong in the first version and the run said so: "vtable is outside
+// RDR2.exe". ParseHeader stores the table at `param_6 * 8 + param_1 + 0x78`, and
+// I read that as the object being at `param_1 + param_6 * 8`. It is not -- every
+// other field in that function is taken from `param_1` directly: `+0x10`,
+// `+0x18`, `+0x30`, `+0x88`. So `+0x78` is an *array of table pointers* on one
+// object, indexed by the last argument, and the object itself is `param_1`.
+//
+// Second time this one argument has cost a run. The first was ignoring it and
+// reading `self + 0x78`, which made every nested archive unreadable; this was
+// over-applying the correction.
 //
 // Identified by what it says about itself rather than by its path: the path
 // arrives here in `platform:/...` form while the substitution is keyed on the
@@ -269,7 +278,7 @@ std::uintptr_t parse_header_detour(std::uintptr_t self, const char* path, std::u
     // By what it says about itself, not by its path -- see above.
     const bool ours = read && key == 0x00FF && count == 1;
     if (ours) {
-        g_ours_object.store(self + last * 8, std::memory_order_relaxed);
+        g_ours_object.store(self, std::memory_order_relaxed);
     }
 
     if (read) {

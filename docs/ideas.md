@@ -547,6 +547,23 @@ and the format, and `GetBufferSize` reports what was actually granted. Two
 sessions of that, one of each kind, and the comparison is on the same footing as
 this one -- except one layer down, where the difference has to be.
 
+### Step two, the readings
+
+What the game asks `IAudioClient::Initialize` for, and what it was granted. One
+`Initialize` call per session, which makes this a short table.
+
+| session | crackled | share mode | asked | granted |
+|---|---|---|---|---|
+| 2026-08-30 18:38 | no | shared, flags 0 | 10.00 ms, 48000 Hz, 2 ch, 32 bit float | 1056 frames = 22.00 ms |
+
+The asked-for figure is the game's, the granted one is Windows'. Both belong in
+the table because either could be what differs: the game could ask for something
+else on a bad run, or ask for the same thing and be given something else.
+
+22 ms against a 10 ms request is not itself suspicious -- shared mode grants what
+the engine's own period allows, and 1056 frames is what this endpoint gives. It
+becomes interesting only if a crackling session reports a different number.
+
 **Step two, if the Windows side agrees between a good run and a bad one:** the
 question moves to what the game asks for. RAGE uses XAudio2 over WASAPI, and
 `IAudioClient::Initialize` carries the share mode, the requested buffer duration
