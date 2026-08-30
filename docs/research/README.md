@@ -3006,3 +3006,64 @@ format to encrypt: a header to author, with a key id of `0xFF`, entries in a
 24-byte layout that is most of the way mapped, and a backing file the offsets at
 entry `+0x08` point into. The remaining unknowns are that digest step and the
 fields of the entry nobody has needed yet.
+
+### The digest step is signature-shaped, and its result is discarded at both call sites
+
+The global at `DAT_7ff76ee38188` is registered by GUID -- 16 bytes of key-looking
+data at `DAT_7ff76d677ae0`, id `0x726` -- so it is a service obtained by
+interface, not a plain object. Two places consult it: `ParseHeader`, and the
+entry read path at `+0x25B285C`.
+
+Both build the same call:
+
+```c
+ctx = digest_init();
+digest_update(ctx, ...);                    // header+entries, or per-entry data
+h1  = digest_result_a(ctx);
+h2  = digest_result_b(ctx);
+service->vtable[8](service, id, h2, h1, blob, 0x100, 0);
+```
+
+`0x100` bytes alongside two digests and an id is the shape of a signature check,
+and 256 bytes is an RSA-2048 signature. **The return value is not read at either
+call site.** `ParseHeader` discards it and returns 1 regardless.
+
+That is worth stating precisely, because the tempting conclusion is one step too
+far. What is established: nothing at these two call sites acts on the answer.
+What is not established: whether the service records the verdict for something
+else to consult. A hand-built table gets past `ParseHeader` either way; whether
+it gets past whatever might ask later is unknown.
+
+### Per-entry encryption uses the same sentinel
+
+The read path takes the current entry from `this+0x2020` and reads the key id
+from **entry byte 5**:
+
+```c
+if (keyId == 0xFF) {
+    raw_read(...);                          // no decryptor involved at all
+} else {
+    decryptor->key  = keyId;                // configured at this+0x2048
+    decryptor->...  = ...;
+    raw_read(...); decrypt(...);
+}
+```
+
+So `0xFF` means "not encrypted" for an entry exactly as it does for the header.
+An authored archive can be plaintext throughout.
+
+Bit 57 of entry `+0x00` gates an extra `0x100` byte block read after the data --
+the per-entry input to the signature-shaped call above. An entry with that bit
+clear never reaches it.
+
+### One correction to the accessor table
+
+`+0x330` reads entry `+0x08`, masks the low 28 bits and shifts left 4. The read
+path compares that value against the running position as an end bound, so it is a
+**size** in 16-byte units, not an offset. The earlier note in this document
+called it an offset; that was a guess from the shape of the arithmetic and the
+read path contradicts it.
+
+Where an entry's data offset comes from is still not established. The read works
+from a running position at `this+0x2028`, which is set up before this function is
+reached.
