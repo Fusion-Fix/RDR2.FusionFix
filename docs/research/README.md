@@ -3067,3 +3067,66 @@ read path contradicts it.
 Where an entry's data offset comes from is still not established. The read works
 from a running position at `this+0x2028`, which is set up before this function is
 reached.
+
+### The entry decoded, and checked against a shipped archive
+
+`shaders_x64.rpf` is the specimen: it is the one archive in the installation of
+89 whose header key id is `0xFF`, so its table of contents is plaintext on disk
+and can simply be read.
+
+Four entries, decoded with the formulas taken out of the accessors:
+
+```
+entry 3   offset        368   size 119,244,896   end 119,245,264
+entry 2   offset 119,245,264  size     945,552   end 120,190,816
+entry 1   offset 120,190,816  size 112,837,792   end 233,028,608
+entry 0   offset 233,028,608  size     892,592   end 233,921,200
+```
+
+Contiguous, in order, starting at `0x170` -- which is exactly `0x110` plus four
+entries of 24 -- and ending 158 bytes short of the file's 233,921,358. A real
+directory, tiling the whole archive. The offset and size formulas are therefore
+right, and the correction made above is confirmed from the other side.
+
+**The 24-byte entry:**
+
+| offset | width | meaning |
+|---|---|---|
+| `+0x00` | dword | an identifier, high entropy -- a name hash |
+| `+0x04` | byte | 0 in every entry here |
+| `+0x05` | byte | encryption key id; `0xFF` means none |
+| `+0x06` | byte | type marker; the read path compares it against `0xFE` |
+| `+0x07` | bit 0 | a flag, read ten times per entry |
+| `+0x08` | bits 0..27 | size / 16 |
+| `+0x08` | bits 28..58 | offset / 16 |
+| `+0x08` | bits 59..63 | a 5-bit field, 0 here |
+| `+0x10` | qword | the real size in bytes, slightly under the 16-byte-aligned one |
+
+Every entry in this archive carries key `0xFF` and has bit 57 of `+0x00` clear,
+so none of them is encrypted and none of them reaches the per-entry signature
+path. Rockstar ships an archive in exactly the configuration a hand-built one
+would use, and the game loads it.
+
+### Where the two questions ended
+
+**The offset is answered.** It is `(qword at entry+0x08 >> 24) & 0x7FFFFFF0`, a
+byte position in the packfile's own backing file, verified against four real
+entries that tile a 233 MB archive without a gap.
+
+**The signature is answered as far as static reading can take it, and no
+further.** The 256 bytes at header `+0x10` are the signature -- high entropy,
+exactly the block handed to the service. `ParseHeader` computes the digest and
+makes that call unconditionally, for `shaders_x64.rpf` as much as for any other,
+and discards the answer.
+
+What that does **not** establish is whether the service records the verdict for
+something else to consult, and following the caller chain to find out runs into
+Arxan: the one direct call to the registrar sits in control-flow-flattened code,
+a carpet of `E9` jumps that Ghidra has not analysed and that would be expensive
+to walk.
+
+So the honest end of the static line is: an archive with key `0xFF` throughout
+and bit 57 clear never reaches the per-entry check, the header check runs and its
+result is dropped at the call site, and the remaining doubt is answerable in one
+run of the game by building a small archive and seeing whether it mounts. That is
+a dynamic test, and it is a much cheaper one than reading obfuscated code.
