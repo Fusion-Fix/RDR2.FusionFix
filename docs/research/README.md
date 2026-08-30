@@ -2852,3 +2852,86 @@ correctly.
 Nothing here says how hard those two are. It does say the shape is an interface
 to implement rather than an object to counterfeit, which was the difference
 between "a few weekends" and "do not start".
+
+### What the eighteen actually are: getters over a 24-byte table entry
+
+Ghidra has not defined functions over most of that cluster, so these were decoded
+from the dump's bytes by hand. They are short enough that this is reliable rather
+than brave -- eleven of the eighteen are a single load and a `ret`.
+
+Two are constants:
+
+```
++0x098   33 C0 C3                      xor eax, eax ; ret          -> 0
++0x1C0   B8 08 00 00 00 C3             mov eax, 8   ; ret          -> 8
+```
+
+`+0x1C0` is called five times per entry and returns the number 8.
+
+One delegates to the device underneath:
+
+```
++0x1E8   48 8B 49 10                   mov rcx, [this+0x10]
+         48 8B 01                      mov rax, [rcx]
+         48 FF A0 E8 01 00 00          jmp  [rax+0x1E8]
+```
+
+Same slot on another object, so `[this+0x10]` is the backing file device and the
+packfile forwards to it. That is the same layer RageOpenRDR2 already redirects.
+
+**The rest read one field out of a table entry, and it is always the same
+arithmetic:**
+
+```
+48 8B 41 78          mov rax, [this+0x78]        the table
+0F B7 D2             movzx edx, dx               the entry index, 16 bits
+4C 8D 04 52          lea r8, [rdx+rdx*2]         x3
+   [rax + r8*8 + 0x1??]                          x8 -> 24 bytes per entry,
+                                                 entries starting at +0x110
+```
+
+So `[this+0x78]` is the table of contents, entries are **24 bytes**, and the
+array begins **`+0x110`** into it. That confirms and sharpens what the mount
+survey had recorded as "entries 24 bytes from table+0x110".
+
+What each accessor takes out of the 24 bytes, by offset within the entry:
+
+| slot | calls/entry | reads | operation |
+|---|---|---|---|
+| `+0x290` | 1x | `+0x00` dword | returned raw |
+| `+0x360` | 1x | `+0x00` qword | `>> 0x39`, bit 0 |
+| `+0x378` | 1x | `+0x04` byte | returned raw |
+| `+0x370` | 1x | `+0x05` byte | compared with 0xFF, `cmov` -- a default |
+| `+0x358` | **10x** | `+0x07` byte | `and 1` -- one flag bit |
+| `+0x330` | 4x | `+0x08` dword | `and 0x0FFFFFFF`, `shl 4` -- an offset in 16-byte units |
+| `+0x348` | 2x | `+0x08` qword | `>> 0x3B` -- the top 5 bits |
+| `+0x270` | 1x | `+0x08` qword | masked `0x7FFFFFFF0`, shifted |
+| `+0x368` | **12x** | `+0x10` qword | written to an out-parameter |
+
+The two hot ones are a single bit and a single qword. Nothing in this list does
+I/O.
+
+**Which changes the estimate, and downwards.** The earlier reading -- eighteen
+virtuals, two of them hot, the work presumably in a read and seek path -- was
+wrong about where the work is. There is no read path in the census: the bytes
+come from the device at `[this+0x10]`, which already exists and is already
+hookable. A packfile is a **table plus a delegation**.
+
+That opens a route that is much smaller than implementing the interface: build a
+table of contents in the game's own 24-byte layout and let the game's own
+accessors read it. Then nothing has to be reimplemented at all -- no vtable, no
+counterfeit object, no format written on disk.
+
+**What is not known yet**, and would decide it:
+
+- the remaining fields of the 24-byte entry, and which of them a loader must
+  fill for an entry to be considered loadable
+- what the header before `+0x110` holds, and whether it can be constructed or
+  has to be produced by the game
+- whether an entry can name a file the backing device resolves, or whether the
+  offset at `+0x08` must point inside one archive file
+
+The last of those is the real question. If the offset is a position inside the
+packfile's own backing file, then a loose file has to be reachable as such --
+which is where the device redirect and this table meet, and where a design
+either exists or does not.
