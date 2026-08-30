@@ -22,6 +22,7 @@
 #include "inputlag.h"
 #include "hitch.h"
 #include "memwatch.h"
+#include "packprobe.h"
 #include "parseprobe.h"
 #include "rebind.h"
 #include "storeprobe.h"
@@ -604,6 +605,7 @@ DWORD WINAPI worker(LPVOID) {
         deviceprobe::init(module.base);
         storeprobe::init(module.base, config::current().datafile_redirects);
         toc::init(module.base);
+        packprobe::init(module.base);
 
         detours::init(module.base);
         assetload::init(module.base);

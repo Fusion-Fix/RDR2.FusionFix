@@ -24,6 +24,7 @@
 #include "instance.h"
 #include "log.h"
 #include "mem.h"
+#include "packprobe.h"
 
 namespace {
 
@@ -490,6 +491,47 @@ void test_single_instance() {
     check(!instance::claim(), "and a third, so the claim is held rather than consumed");
 }
 
+// The counting stub the packfile census writes.
+//
+// Everything else in that probe fails as a wrong number in a log. This fails as
+// the game jumping into nothing on the next frame, so the two displacements are
+// decoded back here against invented addresses rather than trusted.
+void test_counting_stub() {
+    std::printf("packfile census stub\n");
+
+    constexpr std::uintptr_t stub_at = 0x0000000140001000ULL;
+    constexpr std::uintptr_t counter = 0x0000000140002000ULL;
+    constexpr std::uintptr_t slot = 0x0000000140000800ULL;
+
+    unsigned char stub[packprobe::kStubSize]{};
+    packprobe::write_stub(stub, stub_at, counter, slot);
+
+    check(stub[0] == 0xF0 && stub[1] == 0x48 && stub[2] == 0xFF && stub[3] == 0x05,
+          "lock inc qword ptr [rip+disp32]");
+    check(stub[8] == 0xFF && stub[9] == 0x25, "jmp qword ptr [rip+disp32]");
+
+    // The increment is 8 bytes long, so its displacement is measured from there.
+    std::int32_t to_counter = 0;
+    std::memcpy(&to_counter, stub + 4, sizeof(to_counter));
+    check(stub_at + 8 + to_counter == counter, "the increment reaches the counter");
+
+    // The jump is 6 bytes and starts at +8, so its displacement is measured
+    // from +14 -- the off-by-one this check exists for.
+    std::int32_t to_slot = 0;
+    std::memcpy(&to_slot, stub + 10, sizeof(to_slot));
+    check(stub_at + 14 + to_slot == slot, "the jump reaches the pointer slot");
+
+    // Backwards as well as forwards: the counters sit below the stubs in the
+    // block, so negative displacements are the normal case, not the exception.
+    packprobe::write_stub(stub, stub_at, stub_at - 0x4000, stub_at - 0x8000);
+    std::memcpy(&to_counter, stub + 4, sizeof(to_counter));
+    std::memcpy(&to_slot, stub + 10, sizeof(to_slot));
+    check(to_counter < 0 && stub_at + 8 + to_counter == stub_at - 0x4000,
+          "a counter below the stub gives a negative displacement");
+    check(to_slot < 0 && stub_at + 14 + to_slot == stub_at - 0x8000,
+          "and so does a slot below it");
+}
+
 }  // namespace
 
 int main() {
@@ -501,6 +543,7 @@ int main() {
     test_framing();
     test_frame_limit_schedule();
     test_single_instance();
+    test_counting_stub();
     test_logger_fallback();
     test_hunt();
     test_image_dump();
