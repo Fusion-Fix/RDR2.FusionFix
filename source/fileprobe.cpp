@@ -232,6 +232,15 @@ DWORD WINAPI ask_the_object(LPVOID) {
     return 0;
 }
 
+bool read_pointer_guarded(std::uintptr_t from, std::uintptr_t* out) {
+    __try {
+        *out = *reinterpret_cast<std::uintptr_t*>(from);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // Separate, and only PODs in it: MSVC refuses __try in a function that also has
 // objects needing unwinding, and the detour below builds log strings.
 bool read_table_fields(std::uintptr_t self, std::uintptr_t which, std::uint16_t* key,
@@ -279,6 +288,26 @@ std::uintptr_t parse_header_detour(std::uintptr_t self, const char* path, std::u
     const bool ours = read && key == 0x00FF && count == 1;
     if (ours) {
         g_ours_object.store(self, std::memory_order_relaxed);
+
+        // Read here, while the object is certainly alive.
+        //
+        // Two runs have now come back "vtable is outside RDR2.exe" -- first with
+        // the object taken as self + last * 8, then as self. Rather than guess a
+        // third time, this records what is actually at offset 0 at the moment of
+        // the call, and what the last argument was. If it is a module address
+        // now and not in forty-five seconds, the object is being freed and the
+        // question is when to ask, not where. If it is not a module address even
+        // now, then param_1 is not the object it was taken for and the
+        // decompilation needs re-reading rather than the timing.
+        std::uintptr_t at_zero = 0;
+        const bool got = read_pointer_guarded(self, &at_zero);
+        const mem::Region module = mem::main_module();
+        logger::info("fileprobe:   ours: this 0x{:016X}, last {}, [this] 0x{:016X} {}", self, last,
+                     at_zero,
+                     !got            ? "(unreadable)"
+                     : module.contains(at_zero)
+                         ? "-- inside RDR2.exe"
+                         : "-- OUTSIDE RDR2.exe");
     }
 
     if (read) {
