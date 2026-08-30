@@ -42,6 +42,13 @@ struct Settings {
     // says so in the log every time it is false.
     bool datafile_redirects = true;
 
+    // Frames per second, or 0 for no cap, which is the default.
+    //
+    // Not a boolean, and the first setting here that is not. Anything outside
+    // 20..1000 is refused rather than clamped: a number that far out is a typo,
+    // and honouring half of a typo hides it.
+    int frame_rate_limit = 0;
+
     // Skip the legal screen on startup.
     //
     // Redirects one link in the boot UI flow, in memory, the way the .ymt mods

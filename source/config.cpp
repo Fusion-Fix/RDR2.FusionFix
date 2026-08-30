@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -41,6 +42,28 @@ bool parse_bool(std::string_view value, bool& out) {
         return true;
     }
     return false;
+}
+
+// Whole numbers only, and the whole string has to be one.
+//
+// `std::stoi` would read "60fps" as 60 and throw on "sixty", which is two
+// different kinds of wrong for a file people edit by hand -- and it throws, in a
+// plugin that otherwise never does. from_chars neither throws nor stops early
+// without saying so, so a typo is reported rather than half-honoured.
+bool parse_int(std::string_view value, int& out) {
+    const std::string v = trim(value);
+    if (v.empty()) {
+        return false;
+    }
+    int parsed = 0;
+    const auto* first = v.data();
+    const auto* last = v.data() + v.size();
+    const auto [stopped, error] = std::from_chars(first, last, parsed);
+    if (error != std::errc{} || stopped != last) {
+        return false;
+    }
+    out = parsed;
+    return true;
 }
 
 std::filesystem::path next_to_plugin(HMODULE self) {
@@ -115,6 +138,20 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
             if (parse_bool(value, parsed)) {
                 settings.skip_intro = parsed;
                 logger::info("config:   SkipIntro = {}", parsed ? "true" : "false");
+            }
+        } else if (key == "frameratelimit") {
+            int parsed = 0;
+            if (parse_int(value, parsed)) {
+                settings.frame_rate_limit = parsed;
+                if (parsed == 0) {
+                    logger::info("config:   FrameRateLimit = 0 (uncapped)");
+                } else {
+                    logger::info("config:   FrameRateLimit = {}", parsed);
+                }
+            } else {
+                logger::info("config:   line {}: '{}' is not a whole number, leaving the frame",
+                             line_number, value);
+                logger::info("config:     rate uncapped");
             }
         } else if (key == "skipmainmenu") {
             bool parsed = false;

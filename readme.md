@@ -194,6 +194,28 @@ during play.
 
 </details>
 
+### Performance
+
+<details>
+<summary><b>Frame rate limit</b> — capped from inside the game's own loop</summary>
+
+```ini
+[MAIN]
+FrameRateLimit = 60
+```
+
+`0`, the default, leaves the frame rate alone. Any value from 20 to 1000 caps it.
+Anything outside that range is refused and written to the log rather than
+silently rounded into range.
+
+The cap is applied once per frame from inside the game, not from outside it, so
+it paces the game's own loop instead of competing with it. A frame that runs a
+little long is paid back by the next one, which is what keeps a cap of 60 at 60
+rather than letting it drift down.
+
+Not tied to a game version.
+</details>
+
 ### Animations
 
 <details>

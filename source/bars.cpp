@@ -10,7 +10,7 @@
 
 #include "fov.h"
 #include "framing.h"
-#include "hitch.h"
+#include "frametick.h"
 #include "log.h"
 #include "patterns.h"
 
@@ -144,20 +144,19 @@ void write_float_at(std::uintptr_t address, float value) {
 // This runs at the top of the function that computes the bar height from the
 // target, so there is no window left at all: the value the game computes with is
 // ours from the outset, on every frame including the first of a new shot.
-using UpdateFn = void (*)();
-UpdateFn g_update_original = nullptr;
-void* g_update_target = nullptr;
-
+//
+// The hook itself is not ours any more. It sat here, and everything else that
+// needed a frame -- the frame timing, and now the frame rate limit -- had to
+// come through a function whose real subject is the side bars. frametick owns
+// it; this is what bars does with its turn, unchanged.
 std::atomic<unsigned> g_update_calls{0};
 std::atomic<unsigned> g_draw_calls{0};
 
-void update_detour() {
-    hitch::tick();
+void on_frame() {
     g_update_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_side_bars.load(std::memory_order_relaxed)) {
         set_target_aspect_impl(true);
     }
-    g_update_original();
 }
 
 // Replace the bar heights immediately before they are used.
@@ -455,32 +454,14 @@ bool init_side_bars(const std::vector<mem::NamedRegion>& sections, std::uintptr_
     }
     logger::info("side bars: drawing hooked at 0x{:016X}", hits.front());
 
-    // The update hook is what removes the last window; the side bars work
+    // The per-frame turn is what removes the last window; the side bars work
     // without it, only with a flash at every cut. So it is worth reporting when
-    // it fails, and not worth failing over.
-    if (const auto update = mem::parse_pattern(patterns::kLetterboxUpdate)) {
-        std::vector<std::uintptr_t> update_hits;
-        for (const auto& [name, region] : sections) {
-            mem::find_all(region, *update, update_hits);
-        }
-        if (update_hits.size() != 1) {
-            logger::info("side bars: the letterbox update matched {} time(s), need 1 -- bars will",
-                         update_hits.size());
-            logger::info("side bars:   flash for one frame at camera cuts");
-        } else {
-            g_update_target = reinterpret_cast<void*>(update_hits.front());
-            if (MH_CreateHook(g_update_target, reinterpret_cast<void*>(&update_detour),
-                              reinterpret_cast<void**>(&g_update_original)) != MH_OK ||
-                MH_EnableHook(g_update_target) != MH_OK) {
-                logger::info("side bars: hooking the letterbox update failed");
-                g_update_target = nullptr;
-            } else {
-                logger::info("side bars: letterbox update hooked at 0x{:016X}",
-                             update_hits.front());
-            }
-        }
+    // it is missing, and not worth failing over.
+    if (frametick::installed()) {
+        frametick::on_frame(&on_frame);
     } else {
-        logger::info("side bars: malformed letterbox update signature");
+        logger::info("side bars: no per-frame hook -- bars will flash for one frame at camera");
+        logger::info("side bars:   cuts");
     }
 
     find_second_letterbox(sections);

@@ -44,8 +44,8 @@ fifteen years of public reverse engineering: `CTimer`, `CPedIntelligence` and
 `CCamFollowVehicle` are named classes there with known layouts. None of that
 exists for RDR2.
 
-**Cheapest next step, and it costs five minutes.** Cap the frame rate at 30 in
-the driver or RTSS and look at the cloth. Gone at 30 and present at 60 confirms
+**Cheapest next step, and since 2026-08-30 it is one line.** `FrameRateLimit = 30`
+in the ini, then look at the cloth. Gone at 30 and present at 60 confirms
 the whole direction. Present at 30 as well kills the idea before anyone writes a
 line.
 
@@ -524,9 +524,11 @@ Nothing measured yet, and nothing should be claimed until it is. The stutter
 entry above is the example to follow: three mods and a widely repeated
 explanation, and the measurement agreed with none of them.
 
-## 14. A frame rate limiter in the ini
+## 14. A frame rate limiter in the ini -- done
 
-Requested by rschi on 2026-08-27, after the one in `GTAIV.EFLC.FusionFix`.
+Requested by rschi on 2026-08-27, after the one in `GTAIV.EFLC.FusionFix`, and
+built on 2026-08-30 as `FrameRateLimit`. Off by default, 20 to 1000 otherwise,
+and a value outside that range is refused with a log line rather than clamped.
 
 **Why it belongs here rather than in a general-purpose tool.** An external
 limiter caps frames from outside and knows nothing about what the game is doing;
@@ -541,7 +543,30 @@ to be tested against exactly that -- if the game's own cap causes it, an
 external one may too, and ours would have to not. The frame timing this plugin
 already records is what would show it.
 
-Not started. An ini key, a target, and a decision about where to sleep.
+**Where it sleeps, and what that cost.** Once a frame, from the letterbox update
+-- the same function the frame timing already rode on, so no new signature and no
+new hook. That hook lived inside `bars::init_side_bars`, which meant everything
+riding on it inherited the ultrawide fix's preconditions: the field-of-view hook
+had to have come up, the mode had to be Corrected, and a second signature had to
+match. Fine for side bars, wrong for a frame cap -- a setting that silently does
+nothing on a 16:9 display because an unrelated signature missed is a trap, not a
+feature. So the hook moved into `frametick`, which owns it and hands out a turn;
+bars, the frame timing and the limiter are now three callers of equal standing.
+
+**The pacing is drift-free and the self-test says so.** The slot advances by
+exactly one period rather than from when the sleep actually returned, so a cap of
+60 stays at 60.000 instead of settling at 59.4 -- a failure that is invisible
+while playing, which is why it is nine checks in `scanner_test` rather than a
+thing to watch for. Sleeping is a high-resolution waitable timer plus a short
+spin, deliberately not `timeBeginPeriod`: that raises the timer resolution for
+the whole machine and its behaviour has depended on which process asked since
+Windows 10 2004.
+
+**One thing is still open and it is measurable, not arguable.** Whether the
+function `frametick` hooks is on the thread that also presents. If it is not,
+sleeping there produces a hitch rather than a cap. The limiter prints its own
+achieved rate every thirty seconds against the target, and `frametick` reports if
+it is ever called from a second thread, so one session answers it.
 
 ## 15. The meat-eating animation -- structure mapped, the name still missing
 

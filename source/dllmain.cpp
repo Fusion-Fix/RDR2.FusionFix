@@ -31,6 +31,8 @@
 #include "config.h"
 #include "dump.h"
 #include "fov.h"
+#include "framelimit.h"
+#include "frametick.h"
 #include "framing.h"
 #include "hunt.h"
 #include "log.h"
@@ -611,6 +613,20 @@ DWORD WINAPI worker(LPVOID) {
         g_letterbox_anchor = anchor;
 
         std::error_code ec;
+
+        // The per-frame hook, and the two things riding on it.
+        //
+        // Above the field-of-view install on purpose. This used to be part of
+        // the side bars, which meant the frame timing -- and would have meant
+        // the frame rate limit -- only existed if the ultrawide fix had come up
+        // and was in Corrected mode. A cap that silently does nothing on a 16:9
+        // display because an unrelated signature missed is not a setting, it is
+        // a trap.
+        frametick::init(mem::executable_sections(module));
+        framelimit::init(config::current().frame_rate_limit);
+        if (framelimit::active()) {
+            frametick::on_frame(&framelimit::tick);
+        }
 
         // The fix goes in first, always. It used to sit behind a check for the
         // image dump: no dump meant ten minutes of watching a letterbox and no

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "dump.h"
+#include "framelimit.h"
 #include "framing.h"
 #include "hunt.h"
 #include "log.h"
@@ -426,6 +427,54 @@ void test_image_dump() {
     std::filesystem::remove(out, ec);
 }
 
+// The frame limiter's schedule, which is the only arithmetic in it.
+//
+// Checked here rather than in a play session because the failure it guards
+// against is not visible: a cap that drifts to 59.4 fps instead of 60 looks
+// exactly like a cap that works.
+void test_frame_limit_schedule() {
+    std::printf("frame limit schedule\n");
+
+    // A period of 1000 for readability -- ticks, not milliseconds.
+    constexpr long long period = 1000;
+
+    // Early: wait for the slot, and the slot after it is exactly one period on.
+    const auto early = framelimit::schedule(4700, 5000, period);
+    check(early.deadline == 5000, "an early frame waits for its slot");
+    check(early.next == 6000, "and the slot after it is exactly one period on");
+
+    // The drift this is here to prevent: waiting overshoots, and the next slot
+    // must still be measured from the slot, not from when we woke up.
+    const auto woke_late = framelimit::schedule(5040, 6000, period);
+    check(woke_late.next == 7000, "an overshot wait does not push the schedule out");
+
+    // Ten frames of overshooting must not add up.
+    long long next = 1000;
+    long long now = 0;
+    for (int i = 0; i < 10; ++i) {
+        const auto slot = framelimit::schedule(now, next, period);
+        now = slot.deadline + 40;  // woke 40 ticks late, every time
+        next = slot.next;
+    }
+    check(next == 11000, "ten overshot frames still land on the tenth slot");
+
+    // A little late: no wait, and the next frame gets the remainder.
+    const auto late = framelimit::schedule(5300, 5000, period);
+    check(late.deadline == 5300, "a late frame does not wait");
+    check(late.next == 6000, "and the next slot is unchanged, so the average holds");
+
+    // Exactly one period late is still "a little" -- the boundary, spelled out
+    // because it is the one an off-by-one lands on.
+    const auto boundary = framelimit::schedule(6000, 5000, period);
+    check(boundary.next == 6000, "exactly one period late keeps the schedule");
+
+    // More than a period late: start again from here rather than running
+    // uncapped to catch up.
+    const auto adrift = framelimit::schedule(20000, 5000, period);
+    check(adrift.deadline == 20000, "a frame far behind does not wait");
+    check(adrift.next == 21000, "and the schedule restarts from now");
+}
+
 }  // namespace
 
 int main() {
@@ -435,6 +484,7 @@ int main() {
     test_rip_relative();
     test_module_introspection();
     test_framing();
+    test_frame_limit_schedule();
     test_logger_fallback();
     test_hunt();
     test_image_dump();
