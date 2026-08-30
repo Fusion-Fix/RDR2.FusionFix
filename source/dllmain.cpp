@@ -545,6 +545,13 @@ DWORD WINAPI worker(LPVOID) {
     // is not something to take on trust.
     config::load(g_self);
 
+    // Immediately after the ini and before anything else, because the game reads
+    // the heap size once during its own startup. Measured readable at load on
+    // 2026-08-30; this is about ten milliseconds later, still inside process
+    // initialisation. Does nothing unless the ini asks.
+    heappool::apply(config::current().heap_size_mb);
+    heappool::report();
+
     if (const MH_STATUS status = MH_Initialize(); status != MH_OK) {
         logger::info("ERROR: MH_Initialize failed: {}", MH_StatusToString(status));
     } else {
@@ -627,7 +634,8 @@ DWORD WINAPI worker(LPVOID) {
         // display because an unrelated signature missed is not a setting, it is
         // a trap.
         // Arxan is demonstrably done by here -- the letterbox anchor was found.
-        // The comparison against the load-time scan is the whole measurement.
+        // Confirms a heap patch is still in place, and in a probe build also
+        // compares against the load-time scan.
         heappool::probe_late();
 
         frametick::init(mem::executable_sections(module));

@@ -116,7 +116,7 @@ format and colour space in both modes and see whether they differ.
 key screen, the pause menu fades. Cheap individually, and they accumulate into
 the thing people actually notice about a fix.
 
-## 6. Memory pools
+## 6. Memory pools -- the heap half is done
 
 Crashes when the settings are maxed out, reported especially in Saint Denis and
 in certain missions there. Suggested in the FusionFix Discord by Tomasak.
@@ -156,8 +156,27 @@ for a value the game reads once at startup. So this feature needs an early,
 one-shot patch on its own path -- which is the same problem Sergey's `callbacks`
 solves, and an argument for settling that question first.
 
-**That is now the only open question, and `heappool` measures it rather than
-arguing it.** It scans at the earliest moment the plugin exists -- from
+**Measured on 2026-08-30, and it is the good answer.** Both scans found it:
+
+```
+heap: at load, before the worker started -- module +0x140ED7, 692 MiB  (14.0 ms)
+heap: after Arxan decrypted              -- module +0x140ED7, 692 MiB  (15.4 ms)
+```
+
+So the instruction is readable from the moment the plugin exists, and a patch can
+land before the game reads the size. `HeapSizeMB` shipped the same day, off by
+default, refusing to write unless the instruction matches exactly once and the
+size is still the untouched 692 MiB. The write is read back immediately and
+again once the game is running, which is how we know Arxan leaves a patched
+immediate alone -- it tolerates our detours, but an immediate patched in place
+was new.
+
+**What is still not done is the other half of this entry**: the texture streaming
+pools that Nexus 1502 raises, and `aiTextureMaxMem_3_Base` from entry 10. Those
+are gameconfig values rather than an immediate, and nothing here has touched
+them.
+
+**How the timing question was settled, kept because the shape recurs.** It scans at the earliest moment the plugin exists -- from
 `InitializeASI`, before the worker thread and before the log is open -- records
 what it found, and scans again once the letterbox anchor proves Arxan has
 decrypted. Two lines in the log, and the answer is in the comparison:

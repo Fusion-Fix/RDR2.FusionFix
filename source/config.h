@@ -52,6 +52,16 @@ struct Settings {
     // and honouring half of a typo hides it.
     int fps_limit = 0;
 
+    // HeapSizeMB, in the [MEMORY] section: the size of the game's main heap, or
+    // 0 to leave the game's own 692 MiB alone, which is the default.
+    //
+    // Off by default on purpose and not out of timidity. On GTA V exhausting
+    // this heap crashes; on RDR2 it appears to shift spawn priorities instead,
+    // so raising it may change what the world puts in front of you rather than
+    // only preventing a crash. That wants measuring, and until it has been
+    // measured the honest default is the game's own value.
+    int heap_size_mb = 0;
+
     // Skip the legal screen on startup.
     //
     // Redirects one link in the boot UI flow, in memory, the way the .ymt mods

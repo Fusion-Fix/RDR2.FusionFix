@@ -26,6 +26,30 @@
 // instruction, and then no number from it means anything.
 namespace heappool {
 
+// Raise the game's main heap to `megabytes`, or leave it alone at 0.
+//
+// Measured on 2026-08-30: the instruction is readable at load, so this can be
+// done from the moment the plugin exists. It runs from the worker all the same,
+// immediately after the ini is read -- about ten milliseconds later, which is
+// still during process initialisation and long before the game's own startup
+// reaches an allocation. Moving the ini read into DllMain to save those ten
+// milliseconds would put file I/O under the loader lock for anyone not using
+// Ultimate ASI Loader, which is a worse trade than it looks.
+//
+// Refuses unless everything matches: exactly one hit, the immediate still the
+// vanilla 692 MiB, the request inside 692..4096. An immediate that is not 692
+// means either another mod got there first or this is not the build the
+// signature was made for, and in both cases the right move is to write nothing
+// and say why.
+//
+// Reads back after writing. Arxan tolerates our detours elsewhere, but nothing
+// here has patched an immediate in place before, so the verification is not
+// ceremony.
+void apply(int megabytes);
+
+// From the worker, once the log is open: what apply() did, and why.
+void report();
+
 // From InitializeASI, before the worker thread exists and before the log is
 // open. Records what it finds; says nothing.
 void probe_early();

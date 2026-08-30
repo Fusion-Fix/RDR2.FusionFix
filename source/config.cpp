@@ -158,6 +158,17 @@ bool read_from(const std::filesystem::path& file, Settings& settings) {
                              line_number, value);
                 logger::info("config:     rate uncapped");
             }
+        } else if (key == "heapsizemb") {
+            int parsed = 0;
+            if (parse_int(value, parsed)) {
+                settings.heap_size_mb = parsed;
+                logger::info("config:   HeapSizeMB = {}{}", parsed,
+                             parsed == 0 ? " (the game's own 692 MiB)" : "");
+            } else {
+                logger::info("config:   line {}: '{}' is not a whole number, leaving the heap",
+                             line_number, value);
+                logger::info("config:     at the game's own size");
+            }
         } else if (key == "skipmainmenu") {
             bool parsed = false;
             if (parse_bool(value, parsed)) {

@@ -216,6 +216,34 @@ rather than letting it drift down.
 Not tied to a game version.
 </details>
 
+<details>
+<summary><b>Crashes with everything turned up</b> — the main heap can be raised</summary>
+
+```ini
+[MEMORY]
+HeapSizeMB = 1400
+```
+
+The game gives its main heap 692 MiB and does not expose that anywhere. Raising
+it is the fix behind `HeapAdjusterRDR2`, and it is one number: the plugin finds
+the instruction that carries the size and writes a larger one before the game
+reads it.
+
+`0`, the default, leaves the game's own value alone — and that default is
+deliberate. On GTA V running this heap out crashes; on Red Dead Redemption 2 it
+appears to shift spawn priorities instead, so a bigger heap may change what the
+world puts in front of you and not only what it survives. Nobody has measured
+that properly, so it is opt-in until somebody has.
+
+The plugin refuses to write unless everything matches: the instruction found
+exactly once, the size still the untouched 692 MiB, and the request between 692
+and 4096. If another mod already changed it, or the game is a build this was not
+made for, it writes nothing and says so in the log. What it wrote is read back
+twice — once immediately, once when the game is running.
+
+Only on game version 1.0.1491.50.
+</details>
+
 ### Animations
 
 <details>
