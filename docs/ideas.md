@@ -562,11 +562,18 @@ spin, deliberately not `timeBeginPeriod`: that raises the timer resolution for
 the whole machine and its behaviour has depended on which process asked since
 Windows 10 2004.
 
-**One thing is still open and it is measurable, not arguable.** Whether the
-function `frametick` hooks is on the thread that also presents. If it is not,
-sleeping there produces a hitch rather than a cap. The limiter prints its own
-achieved rate every thirty seconds against the target, and `frametick` reports if
-it is ever called from a second thread, so one session answers it.
+**Measured the same day, and it holds.** Four consecutive summaries read
+`30.0 fps against a cap of 30, paced 100% of them`, 901 frames per thirty
+seconds, and `frametick` never saw a second thread. So the function it hooks is
+called exactly once per frame on the thread that presents -- the one thing that
+was open when it was built.
+
+**And the field of view survives being run at 30.** That was the other open
+question, and it came back a false alarm: the jumps and the swimming depth of
+field seen in the first 30 fps session were two copies of the plugin installed at
+once, not the cap. Retested with one copy and the picture is right -- which is
+what makes `FpsLimit = 30` usable as an instrument for entry 2 rather than a
+suspect of its own.
 
 ## 15. The meat-eating animation -- structure mapped, the name still missing
 
