@@ -3130,3 +3130,39 @@ and bit 57 clear never reaches the per-entry check, the header check runs and it
 result is dropped at the call site, and the remaining doubt is answerable in one
 run of the game by building a small archive and seeing whether it mounts. That is
 a dynamic test, and it is a much cheaper one than reading obfuscated code.
+
+### Run one: the map, and two mistakes of my own
+
+2026-08-30, watching only. 4768 `ParseHeader` calls, 133 distinct paths across the
+four device entry points, all four hooks and the `ParseHeader` hook landing on
+the first try.
+
+**Paths at this layer are filesystem paths, not RAGE paths.** `OpenBulk` is asked
+for `anim_0.rpf`, `x64/audio/sfx/PEDS_05.rpf`, `update_4.rpf` -- 90 of them, near
+enough the 89 archives in the installation. The `platform:/...` form appears only
+in `ParseHeader`, for archives nested inside those.
+
+**33 of the 133 paths do not exist on disk.** The game asks and moves on:
+`appdata0.rpf`, `common/data/levels/rdr3/dlclist.xml`, `rtp:/setup2.xml`,
+`x64/dlcPacks/ROWAssetPack/row.rpf`, five `Settings/*_0.bin`. That list is worth
+more than it looks: a path the game probes for and does not find is a place where
+answering costs nothing, because nothing was there to lose.
+
+**Two things in the probe were wrong, and run one is what showed it.**
+
+The return value was printed as `2476431606017`. The function returns a bool in
+`AL` and leaves the rest of `RAX` as it found it, so reading the whole register
+prints the caller's leftovers. Masked to the low byte, **all 4768 calls returned
+1** -- including for archives whose key id is not `0xFF`, which is the expected
+baseline this run existed to establish.
+
+798 calls logged "table not readable", and that was mine too. `ParseHeader`
+computes `lVar10 = param_6 * 8 + param_1` and stores the table at `lVar10 +
+0x78`: the last argument selects a sub-object. The probe read `self + 0x78`, so
+every nested archive came back unreadable. It is in the decompilation recorded
+further up this document, and I did not use it.
+
+Both are fixed. Neither changes a finding -- the verdicts were 1 either way --
+but a run-two line that said "table not readable" would have been read as an
+answer when it was a bug, and that is the failure this whole line of work has
+been trying to avoid.

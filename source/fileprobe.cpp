@@ -120,9 +120,14 @@ std::uintptr_t get_attributes_detour(std::uintptr_t device, const char* path) {
 
 // Separate, and only PODs in it: MSVC refuses __try in a function that also has
 // objects needing unwinding, and the detour below builds log strings.
-bool read_table_fields(std::uintptr_t self, std::uint16_t* key, std::uint32_t* count) {
+bool read_table_fields(std::uintptr_t self, std::uintptr_t which, std::uint16_t* key,
+                       std::uint32_t* count) {
     __try {
-        const std::uintptr_t table = *reinterpret_cast<std::uintptr_t*>(self + 0x78);
+        // Not `self + 0x78`. ParseHeader computes `lVar10 = param_6 * 8 + param_1`
+        // and stores the table at `lVar10 + 0x78`, so the last argument selects a
+        // sub-object. Run one read 798 of 4768 calls as "table not readable"
+        // purely because of this, and every one of them was a nested archive.
+        const std::uintptr_t table = *reinterpret_cast<std::uintptr_t*>(self + which * 8 + 0x78);
         if (table == 0) {
             return false;
         }
@@ -147,18 +152,25 @@ std::uintptr_t parse_header_detour(std::uintptr_t self, const char* path, std::u
 
     std::uint32_t count = 0;
     std::uint16_t key = 0;
-    const bool read = read_table_fields(self, &key, &count);
+    const bool read = read_table_fields(self, last, &key, &count);
+
+    // The low byte, and only the low byte.
+    //
+    // The function returns a bool in AL and leaves the rest of RAX as it found
+    // it, so reading the whole register printed numbers like 2476431606017 in
+    // run one. Masked, all 4768 of those calls returned 1.
+    const unsigned verdict = static_cast<unsigned>(result & 0xFF);
 
     const bool ours =
         !g_substitute_for.empty() && path != nullptr && g_substitute_for == path;
 
     if (read) {
         logger::info("fileprobe: ParseHeader(\"{}\") key 0x{:04X}, {} entries -> {}{}",
-                     path != nullptr ? path : "<null>", key, count, result,
+                     path != nullptr ? path : "<null>", key, count, verdict,
                      ours ? "     <- OURS" : "");
     } else {
         logger::info("fileprobe: ParseHeader(\"{}\") -> {}, table not readable{}",
-                     path != nullptr ? path : "<null>", result, ours ? "     <- OURS" : "");
+                     path != nullptr ? path : "<null>", verdict, ours ? "     <- OURS" : "");
     }
     return result;
 }
