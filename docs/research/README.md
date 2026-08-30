@@ -2722,3 +2722,71 @@ somebody who has already built one stops being a shortcut and starts being the
 sensible order of operations -- and the question is now sharp enough to ask in
 one sentence: *where does RDR2 read an RPF8 entry's pages, and is the read worth
 intercepting or is the mount the only sane place?*
+
+### The question was asked and answered: it is `fiDevice`, and we were in the wrong subsystem
+
+Asking turned out not to mean asking anybody. rschi found `RageOpenRDR2` by
+Chiheb-Bacha (GPL-3, the same licence as this) linked from a Nexus page on
+2026-08-30, and it is an open-source RPF redirector for this exact game. Under
+40 KB of actual code, and it answers the sentence above outright.
+
+**The interception does not belong in the streaming layer at all.** It belongs
+one layer below, in RAGE's file device abstraction -- `fiDevice` -- where files
+are still identified by a plain path. Four entry points carry a
+`const char* fileName`, and redirecting means nothing more than calling the
+original with a different string:
+
+| entry point | shape |
+|---|---|
+| `OpenBulk` | `HANDLE(device, const char* path, uint64_t*)` -- the bulk read open |
+| `GetFileSize` | `uint64_t(device, const char* path)` |
+| `GetFileTime` | `uint64_t(device, const char* path)` |
+| `GetAttributes` | `uint64_t(device, const char* path)` |
+
+That project's redirect is: prepend `mods/`, ask `GetFileAttributesA` whether
+the file is there, remember the answer in a hash map so the question is asked
+once per path, and if it is there call the original with the new path. All four
+hooks are the same six lines.
+
+**So the four probes were looking in the right game and the wrong subsystem.**
+Everything they established stands -- slot 10 is real, the container layout is
+real, the work item does arrive full -- but they were following the asset
+*downstream* from the store, and the path survives *below* the streaming layer,
+not above it. "The read happens before the queue" was correct and led away from
+the answer, because the read is not in the streaming code at all. Four builds
+and four sessions; a link in a mod description settled it in twenty minutes.
+
+**A distinction that decides what this can fix.** The redirect is by path, so
+what it substitutes is a whole file -- and inside RDR2 the files the device layer
+opens are the archives. Redirecting `platform:/anim/animscenes/scenario@amb_camp.rpf`
+means shipping a whole modified archive, which is exactly what this project has
+declined to do.
+
+The other half of that project is the answer to *that*: `fiDeviceLocal` can be
+constructed, pointed at a folder with `SetPath`, and `Mount`ed over a mount point
+the game already uses -- `platform:/`, `common:/`, `dlcpacks:/`. Loose files in
+the folder then shadow the archive's contents by name. That is the mount, it is
+what LML does, and it is the shape the planned `update\` folder needs. Their
+implementation of it carries GTA V comments and a GTA V gist for reference, so
+how well that half is proven on RDR2 is not something to take from the code
+alone.
+
+**Two open questions elsewhere in this project got answered in passing.**
+
+*The scan clock.* `RageOpenRDR2` hooks `GetSystemTimeAsFileTime` in
+`kernel32.dll` from `DllMain` and runs its whole initialisation on the first
+call. That is the same mechanism as Sergey's `callbacks.h`, arrived at
+independently, and it is about twenty lines. It does not change the decision to
+wait for his version rather than build a second one, but it does confirm the
+mechanism is ordinary rather than clever.
+
+*MinHook under Premake.* They vendor MinHook's sources in-tree, at
+`src/vendor/minhook`. One more data point for a question that has been waiting on
+a preference rather than on information.
+
+**The vtable itself is documented there**, with annotations for what delegates to
+what -- `ReadFile` opening, reading, sizing and closing through four other slots,
+`Seek` delegating to `Seek64`, `GetLowLevelDevice` returning `this`. That is
+weeks of work someone else did and published. It is not reproduced here: the
+place to read it is `src/rdr2/rage/fiDevice.h` in that repository, and anything
+this project builds on it should be written here and the finding credited there.

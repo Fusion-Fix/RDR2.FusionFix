@@ -870,7 +870,7 @@ different project with a different name.
 **Ultrawide support is wonky** -- that is this plugin's own subject, and the part
 rschi cares about is finished.
 
-## 17. A file provider for bundled fixes -- planned, not started
+## 17. A file provider for bundled fixes -- the hook point is known now
 
 Decided on 2026-08-29 after the loader measurement. Not a mod loader, not a
 replacement for LML, and nothing a user installs mods into: a way for *this
@@ -884,7 +884,21 @@ over in this game -- `update:` is a mount point and `update_4.rpf` sits in the
 game root -- so the same name goes one level down, as `RDR2.FusionFix\update\`.
 Same idea, no ambiguity in a log.
 
-### Where it hooks, which is now known rather than guessed
+### Where it hooks -- corrected on 2026-08-30, and it is not where four probes looked
+
+`RageOpenRDR2` (Chiheb-Bacha, GPL-3), found by rschi on a Nexus page, redirects
+RPF lookups at RAGE's **file device layer**: `OpenBulk`, `GetFileSize`,
+`GetFileTime` and `GetAttributes`, all four taking a plain `const char*` path.
+Redirecting is calling the original with a different string. The full account,
+including what it means that the redirect is by path, is in
+[research/README.md](research/README.md).
+
+The section below is what four probes established about the *streaming* layer.
+It is kept because it is all true and the layout knowledge is reusable -- but it
+was the wrong subsystem, and that is worth leaving visible rather than tidying
+away.
+
+### What the streaming probes found, which was the wrong end
 
 The loader hooks vtable **slot 10** of a store -- the per-store virtual that
 takes a loaded resource and places it in a slot. The base class leaves that slot
