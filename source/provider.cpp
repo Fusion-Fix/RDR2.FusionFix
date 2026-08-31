@@ -47,6 +47,7 @@ struct Item {
     std::uint8_t extension_id = 0;
     bool resource = false;
     std::uint64_t page_flags = 0;
+    bool hashed_name = false;  // the file was named 0x…, so the hash is its own
 };
 
 // What byte 6 should say, from the file's suffix.
@@ -184,7 +185,13 @@ bool collect(const std::filesystem::path& root) {
         if (item.name.empty()) {
             continue;
         }
-        item.hash = assetstore::joaat(item.name.c_str());
+        // The last component decides how the name becomes a hash.
+        std::string leaf = it->path().stem().string();
+        if (parse_hash_name(leaf.c_str(), &item.hash)) {
+            item.hashed_name = true;
+        } else {
+            item.hash = assetstore::joaat(item.name.c_str());
+        }
         if (!read_file(it->path(), &item.bytes)) {
             logger::info("update: {} could not be read", it->path().string());
             continue;
@@ -202,12 +209,14 @@ bool collect(const std::filesystem::path& root) {
         item.resource = resource_header(&item.bytes, &item.page_flags);
         item.index = static_cast<std::uint32_t>(g_items.size());
         if (item.resource) {
-            logger::info("update:   \"{}\" hash 0x{:08X}, resource, {} bytes, pages"
+            logger::info("update:   \"{}\" hash 0x{:08X}{}, resource, {} bytes, pages"
                          " 0x{:016X} -> entry {}",
-                         item.name, item.hash, item.bytes.size(), item.page_flags, item.index);
+                         item.name, item.hash, item.hashed_name ? " (from the name)" : "",
+                         item.bytes.size(), item.page_flags, item.index);
         } else {
-            logger::info("update:   \"{}\" hash 0x{:08X}, {} bytes -> entry {}", item.name,
-                         item.hash, item.bytes.size(), item.index);
+            logger::info("update:   \"{}\" hash 0x{:08X}{}, {} bytes -> entry {}", item.name,
+                         item.hash, item.hashed_name ? " (from the name)" : "", item.bytes.size(),
+                         item.index);
         }
         g_items.push_back(std::move(item));
     }

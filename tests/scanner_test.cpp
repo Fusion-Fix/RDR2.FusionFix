@@ -25,6 +25,7 @@
 #include "log.h"
 #include "mem.h"
 #include "packprobe.h"
+#include "provider.h"
 #include "rpf8.h"
 
 namespace {
@@ -687,6 +688,39 @@ void test_rpf8_resource() {
     check(rpf8::unpack_offset(packed) % 16 == 0, "and still starts aligned");
 }
 
+// Names that are already hashes.
+//
+// The two failure modes are asymmetric, which is why this is checked rather than
+// eyeballed: a name wrongly hashed is loud -- the asset is in no store and the
+// log says so -- while a name wrongly accepted as a hash points a store slot at
+// something real and wrong, and nothing announces that.
+void test_hash_names() {
+    std::printf("names that are already hashes\n");
+
+    std::uint32_t value = 0;
+    check(provider::parse_hash_name("0xA5804433", &value) && value == 0xA5804433,
+          "a hashed name is taken as its own value");
+    value = 0;
+    check(provider::parse_hash_name("0xa5804433", &value) && value == 0xA5804433,
+          "in either case");
+    value = 0;
+    check(provider::parse_hash_name("0X0000000F", &value) && value == 0x0000000F,
+          "leading zeroes and an upper-case prefix");
+
+    check(!provider::parse_hash_name("core/countdown_timer", &value), "an ordinary name is not");
+    check(!provider::parse_hash_name("0xA580443", &value), "seven digits is not eight");
+    check(!provider::parse_hash_name("0xA58044333", &value), "and nor is nine");
+    check(!provider::parse_hash_name("0xA580443G", &value), "a non-hex digit is refused");
+    check(!provider::parse_hash_name("0x", &value), "and so is nothing at all");
+    check(!provider::parse_hash_name("", &value), "an empty name does not fault");
+    check(!provider::parse_hash_name(nullptr, &value), "and neither does none");
+
+    // The one that would be silent: a file called 0xDEADBEEF_backup.ytd is a
+    // person's note to themselves, not a hash.
+    check(!provider::parse_hash_name("0xDEADBEEF_backup", &value),
+          "a hash with something appended is a name, not a hash");
+}
+
 }  // namespace
 
 int main() {
@@ -702,6 +736,7 @@ int main() {
     test_rpf8_writer();
     test_rpf8_multiple();
     test_rpf8_resource();
+    test_hash_names();
     test_logger_fallback();
     test_hunt();
     test_image_dump();

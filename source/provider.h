@@ -29,6 +29,46 @@
 // anything a user drops in expecting LML behaviour.
 namespace provider {
 
+// A file already named after its hash.
+//
+// Tools that build mods for LML write assets whose original name they do not
+// know as `0xA5804433.ytd`. Hashing that would hash the hash. So a last path
+// component of exactly `0x` and eight hex digits is taken as the value itself,
+// and anything else goes through joaat as before.
+//
+// Out of line and testable because the two failure modes are asymmetric. A name
+// wrongly hashed is loud -- the asset turns up in no store and the log says so.
+// A name wrongly *accepted* as a hash points a slot somewhere real and wrong,
+// and nothing announces that at all.
+inline bool parse_hash_name(const char* name, std::uint32_t* out) {
+    if (name == nullptr || name[0] != '0' || (name[1] != 'x' && name[1] != 'X')) {
+        return false;
+    }
+    std::uint32_t value = 0;
+    int digits = 0;
+    for (const char* c = name + 2; *c != '\0'; ++c, ++digits) {
+        if (digits >= 8) {
+            return false;
+        }
+        std::uint32_t nibble = 0;
+        if (*c >= '0' && *c <= '9') {
+            nibble = static_cast<std::uint32_t>(*c - '0');
+        } else if (*c >= 'a' && *c <= 'f') {
+            nibble = static_cast<std::uint32_t>(*c - 'a') + 10;
+        } else if (*c >= 'A' && *c <= 'F') {
+            nibble = static_cast<std::uint32_t>(*c - 'A') + 10;
+        } else {
+            return false;
+        }
+        value = (value << 4) | nibble;
+    }
+    if (digits != 8) {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
 // Reads the folder and builds the archive. False when the folder is empty or
 // absent, which is the normal state.
 bool prepare();
