@@ -225,7 +225,19 @@ way, and both were about knowing rather than coding:
   mount after content packs, and only the running game can say which copy is
   last. A file search answers a different question.
 
-## 8. The timer "Message" bug -- the string is not what gets drawn
+## 8. The timer "Message" bug -- solved on 2026-08-31
+
+**Done.** The placeholder is gone and the clock still runs, confirmed on screen.
+The chain is: MetaDataStore slot 423 -> an archive this plugin wrote and the game
+mounted -> a copy of `core/countdown_timer.ymt` with one text value shortened
+from `Message` to nothing. Full account in [research/README.md](research/README.md).
+
+Three things still stand between that and a shipping fix: it rides on a probe's
+path substitution rather than mounting properly, it lives behind `--with-probes`,
+and the payload is a modified Rockstar asset whose distribution is a separate
+question from whether the mechanism works.
+
+The account below is what it took to get there, and most of it is wrong turns.
 
 Suggested by Tomasak, after the sack animation worked. The Nexus mod *Timer
 'Message' Bug Fix* repairs something a Blood Money update broke, and the file is
@@ -926,11 +938,12 @@ Four questions were open when this entry was written. Three are answered.
 | can the format be written without a key? | yes -- key id `0xFF` in the header and in each entry means no encryption, and Rockstar ships `shaders_x64.rpf` in exactly that state |
 | is the signature enforced? | no -- `ParseHeader` returned 1 for an archive with 256 zero bytes where the signature belongs |
 | does the game mount it? | yes -- `ours is mounted as image 0001`, with the `packcache:` mount point and a hundred seconds of ordinary play after it |
-| can an entry be loaded from it? | **not yet asked** |
+| can an entry be loaded from it? | **yes** -- `core/countdown_timer` loaded out of ours and drew, 2026-08-31 |
 
-The fourth needs a real asset as payload; the one used so far is a line of prose
-under an invented name hash. Deciding where a genuine asset comes from is the
-next step, and it is a question about scope rather than about the engine.
+All four are answered. What remains is not about the engine: mounting without
+substituting somebody else's path, moving the code out of the probes, and
+deciding whether the payload is a delivered file or a patch applied to the game's
+own bytes.
 
 The full account, including two runs spent looking for a mistake in the wrong
 place and one path chosen without a baseline, is in

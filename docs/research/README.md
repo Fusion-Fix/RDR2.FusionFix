@@ -3457,3 +3457,48 @@ something to invent.
 
 None of it is used yet, deliberately. The timer fix below changes one thing at a
 time, and the mounting route it uses is the one already proved.
+
+### The timer, end to end
+
+2026-08-31, 21:58. Confirmed on screen by rschi: the placeholder is gone and the
+clock still runs.
+
+```
+timer: ...\plugins\update\core\countdown_timer.ymt (2636 bytes) will be filed as
+       "core/countdown_timer" (hash 0x16A0C629)
+fileprobe: ours is mounted as image 0001
+timer: slot 423 0048:027 -> 0001:000   the placeholder should be gone
+```
+
+Every link was measured before it was used, and each was found by a different
+method:
+
+| link | how it was established |
+|---|---|
+| the asset is `core/countdown_timer`, MetaDataStore slot 423 | `storeprobe`, under a spelling nobody had tried |
+| it lives at entry `0x027` of image `0048` | `toc`, by hash -- and independently by the slot-to-index run around it |
+| an archive we write is accepted | `ParseHeader` returned 1 for 256 zero bytes where a signature belongs |
+| an archive we write is mounted | it appeared in the image array under an id |
+| the slot can be pointed at it | `write_stream_binding`, shipped twice already |
+| the file itself | RBF0, one length field and seven bytes |
+
+**What this is.** The first time this project has put data into the game rather
+than pointing at data the game already had. It is also the first fix here whose
+chain crosses every layer the streaming system has: file, archive, image, store
+slot, asset.
+
+**What it is not, yet.** Three things stand between this and something anyone
+else could install:
+
+- It rides on the `appdata0.rpf` substitution, which is a probe and a hack. The
+  fork gave us `fiPackfile::Init`, the game's own "open this archive", which
+  would mount ours without standing on a path the game happened to ask for.
+- It lives in `fileprobe`, behind `--with-probes`. A shipping fix belongs beside
+  `rebind` and `datafiles`.
+- The payload is a modified copy of a Rockstar asset. Distributing that is a
+  different act from reverse engineering for interoperability, and the
+  alternative -- patching the seven bytes in memory before the file is parsed,
+  and distributing nothing -- has not been looked for yet. It needs the moment
+  the RBF0 bytes are in the clear, which is somewhere between the archive, where
+  they are compressed and encrypted with key `0x66`, and the parsed widget, where
+  the text no longer exists.
