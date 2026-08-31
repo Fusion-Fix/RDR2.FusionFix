@@ -3502,3 +3502,49 @@ else could install:
   the RBF0 bytes are in the clear, which is somewhere between the archive, where
   they are compressed and encrypted with key `0x66`, and the parsed widget, where
   the text no longer exists.
+
+### The fork names the vtable we decoded
+
+`fiCollection.h` on that branch declares the packfile interface by name, and it
+lines up field for field with what this project decoded out of the 24-byte entry
+by reading instructions. Two independent routes, same structure:
+
+| our census | their name |
+|---|---|
+| `+0x270`, offset from bits 28..58 in 16-byte units | `GetFileOffset(uint16_t)` |
+| `+0x330`, size from bits 0..27, 4 calls per entry | `GetOnDiskSize(uint16_t)` |
+| `+0x368`, the qword at entry `+0x10`, 12 calls per entry | `GetInMemorySize(uint16_t)` |
+| `+0x348`, the top 5 bits, 2 calls per entry | `GetCompressorId(uint16_t)` |
+| `+0x358`, one bit at entry `+0x07`, 10 calls per entry | one of `IsResource` / `IsEncrypted` / `IsDirectory` |
+| entry byte 5, `0xFF` meaning none | `GetEncryptionKeyId(uint16_t)` |
+| bit 57 of entry `+0x00`, gating the signature block | `IsSignatureProtected(uint16_t)` |
+| `+0x280`, `+0x2A0` | `GetEntryCount()`, `GetEntryName(handle, dest, size)` |
+
+Worth having for the names alone, and worth more as a check: the compression and
+encryption fields we inferred from arithmetic are exactly the ones the interface
+says exist.
+
+### How that fork mounts, and why it is not what we need
+
+It does not create packfiles. It creates `fiDeviceRelative` objects -- a small
+class with a parent pointer, a 256-byte path and two flags, plain enough to
+`new` -- and mounts them over the game's own mount points:
+
+```cpp
+commonDevice->MountAs("common:/");
+platformDevice->MountAs("platform:/");
+updateDevice->MountAs("update:/");
+audioSfxDevice->MountAs("audio:/sfx/");
+```
+
+So a file in the mods folder answers when the game asks for that path. That is
+exactly why it replaces whole `.rpf` files and not loose assets: the device layer
+is only asked for archives, and what is inside them is addressed by index.
+
+`InitializePackfile` and `MountPackfileAs` are virtuals on `fiCollection`, so
+calling them needs no signature -- but it needs a packfile object, and nothing in
+that fork creates one. They hook `fiPackfile::Init`; they never call it. The size
+of the object is not established anywhere we have looked.
+
+So the clean mount is still open. What we have works and stands on a path the
+game happens to probe for and not find.
