@@ -3827,3 +3827,51 @@ the decompiler rather than more squinting.
 which is the timer and works -- and resources belong at `+0x2BAB690`, where the
 question is "what bytes does this want" rather than "is our twenty-four byte
 entry byte-perfect".
+
+### `+0x2BAB690` decompiled: one function, all stores, the index already in hand
+
+```c
+ulonglong load(store, int slot, longlong* request)
+{
+    reader = (*request)[+8];
+    FUN_7ff76c010758(desc, *request, request[1],
+                     *(byte*)(request + 0x11), (char)request[2]);
+    FUN_7ff76bfefe14(reader, desc);                  // the read
+    FUN_7ff76c010a04(desc);
+
+    FUN_7ff76c5ba514(store + 0x6C0, ..., reader, ..., &result);   // build the asset
+    FUN_7ff76c59969c(&DAT_7ff76f49b0a0,
+                     *(int *)(store + 8) + slot,     // base index + slot
+                     &result);                       // register it
+    FUN_7ff76c010fbc(*request, 0);                   // reset the request
+}
+```
+
+Three things make this the right place, and all three are the opposite of what
+the archive route demanded.
+
+**`store` is a parameter, not a fixed instance.** One hook covers every store
+rather than one per type -- ClipStore, TxdStore, MetaDataStore and the rest all
+come through here.
+
+**The identity is already computed.** `*(int *)(store + 8) + slot` is the
+streaming index, which is exactly the key `provider` already works in. A hook
+here knows which asset is being loaded before any bytes move, with no name
+lookup, no hash and no archive.
+
+**And the bytes have one named source**: `reader`, taken from `(*request)[+8]`
+and handed to `FUN_7ff76bfefe14`. That is where a substitution goes -- one
+object, not a twenty-four byte entry that has to be byte-perfect in fields
+nothing documents.
+
+**What is inferred rather than read**: that this is how LML's stream folder
+supplies a file. The measurement says it hooks this function; the decompilation
+says what the function does; putting the two together is reasoning, not
+evidence. What is not inferred is that the archive route needs a correct
+compressor, key, extension id and page-flag qword, and this route needs none of
+them.
+
+**Next**, and it is one question: what `FUN_7ff76bfefe14(reader, desc)` reads
+from, and whether `reader` can be pointed at a file of ours. Everything after it
+-- building the asset, registering it under base index plus slot -- is the game's
+own code doing the work it already does.
