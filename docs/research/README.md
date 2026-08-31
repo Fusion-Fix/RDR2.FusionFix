@@ -3685,3 +3685,40 @@ later: an asset the game loads during startup and never releases cannot be
 rebound this way at all. The window is "after our archive is mounted, before the
 asset is first loaded", and for some assets that window may not exist. Beards
 will say which kind this one is.
+
+### Binding early broke the game, and would not have helped anyway
+
+The reasoning for moving the bind from forty-five seconds to three was sound and
+the premise was wrong. A slot can only be repointed while its asset is unloaded,
+so going earlier ought to catch assets before the game starts using them. What it
+actually produced was the game's own `Unknown error FFFFFFFF` on the loading
+screen.
+
+The same log says the move bought nothing:
+
+```
+[22:51:29] fileprobe: ours is mounted as image 0001
+[22:51:29] update: the streaming table could not be read
+[22:51:31] update: "core/countdown_timer" meta slot 423, 0048:027 -> 0001:000
+[22:51:31] update: "stream/beards/0xA5804433" is in none of the 6 store(s)
+```
+
+At three seconds the streaming table was not readable. At five the texture was in
+none of the stores -- including the two just added, which had recognised that
+same hash on the previous run. **The stores are not populated that early.** So
+there was nothing to bind to, and the only thing the early pass accomplished was
+writing into a game still assembling itself.
+
+Back to forty-five seconds, which never once misbehaved, keeping the retry, which
+was the actual improvement: an asset busy at forty-five seconds now gets another
+attempt every five seconds for four minutes instead of the single one it used to
+get.
+
+**What this leaves unsolved is the real question**, and it is now sharper than
+before. A texture the game loads during startup and holds is loaded before any
+moment at which we are allowed to write, and there may be no window at all. The
+timer worked because nothing uses a countdown; that is a narrower result than it
+looked, and widening it needs a different mechanism than repointing a slot --
+most likely getting our archive mounted before the stores are filled, so the
+game's own registration picks our entry up rather than us overwriting it
+afterwards.

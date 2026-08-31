@@ -170,20 +170,27 @@ bool read_pointer_guarded(std::uintptr_t from, std::uintptr_t* out) {
 }
 
 DWORD WINAPI ask_the_object(LPVOID) {
-    // Early, and then again.
+    // Late, and then again. Not early -- that was tried and it broke the game.
     //
-    // Forty-five seconds was late enough for mounting and far too late for
-    // binding. A store slot can only be repointed while its asset is unloaded,
-    // and the run of 2026-08-31 showed exactly that: the countdown timer, which
-    // nothing was using, went in -- and a beard texture came back "loaded right
-    // now", because by then the game had been drawing Arthur for half a minute.
+    // The reasoning for going early was sound and the premise was wrong. A slot
+    // can only be repointed while its asset is unloaded, so binding sooner ought
+    // to catch assets before the game starts using them. Moved to three seconds,
+    // the run ended in the game's own "Unknown error FFFFFFFF" on the loading
+    // screen.
     //
-    // The timer only ever worked because nobody was looking at a countdown. So
-    // this waits a second at a time instead, takes the archive's id the moment it
-    // appears, and keeps trying for the things that were busy.
-    constexpr unsigned kFirstLookMs = 3000;
-    constexpr unsigned kIntervalMs = 1000;
-    constexpr unsigned kAttempts = 240;
+    // And the same log says the move bought nothing anyway. At three seconds the
+    // streaming table was not readable yet, and at five the texture was "in none
+    // of the 6 store(s)" -- the stores are not populated that early, so there is
+    // nothing to bind to and every reason not to be writing into a game that is
+    // still assembling itself.
+    //
+    // So: back to the timing that never once misbehaved, with the retry that was
+    // the actual improvement. An asset busy at forty-five seconds gets another
+    // chance every few seconds afterwards, which is strictly more than the single
+    // attempt it used to get.
+    constexpr unsigned kFirstLookMs = 45 * 1000;
+    constexpr unsigned kIntervalMs = 5000;
+    constexpr unsigned kAttempts = 48;
     Sleep(kFirstLookMs);
 
     // No remembered pointer, and no calls.
