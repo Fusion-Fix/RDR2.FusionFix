@@ -592,6 +592,60 @@ void test_rpf8_writer() {
     check(real_size <= sz, "which is never larger than the padded one");
 }
 
+// Several entries in one archive, which is what a folder of fixes needs.
+//
+// The single-entry case only ever exercises the first payload, and the first is
+// the one whose alignment is guaranteed by the header. Everything that can go
+// wrong with offsets goes wrong at the second and third.
+void test_rpf8_multiple() {
+    std::printf("rpf8 with several entries\n");
+
+    const char a[] = "first";
+    const char b[] = "the second one, which is longer than the first";
+    const char c[] = "third";
+    const rpf8::Item items[] = {
+        {a, sizeof(a), 0x11111111},
+        {b, sizeof(b), 0x22222222},
+        {c, sizeof(c), 0x33333333},
+    };
+    constexpr std::size_t count = sizeof(items) / sizeof(items[0]);
+
+    std::vector<unsigned char> built(rpf8::size_for_all(items, count));
+    const std::size_t written = rpf8::build(built.data(), items, count);
+    check(written == built.size(), "writes what size_for_all promised");
+
+    std::uint32_t entries = 0;
+    std::memcpy(&entries, built.data() + 4, sizeof(entries));
+    check(entries == count, "the header counts them");
+
+    std::uint64_t end_of_previous = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const unsigned char* entry = built.data() + rpf8::kHeaderSize + rpf8::kEntrySize * i;
+
+        std::uint32_t hash = 0;
+        std::memcpy(&hash, entry, sizeof(hash));
+        check(hash == items[i].name_hash, "each entry keeps its own name hash");
+
+        std::uint64_t packed = 0;
+        std::memcpy(&packed, entry + 8, sizeof(packed));
+        const std::uint64_t off = rpf8::unpack_offset(packed);
+        const std::uint64_t sz = rpf8::unpack_size(packed);
+
+        check(off % 16 == 0, "every payload starts on a 16-byte boundary");
+        check(off >= rpf8::data_offset(count), "and after the last entry, not inside one");
+        check(off >= end_of_previous, "payloads do not overlap");
+        check(off + sz <= written, "and none runs past the end");
+        check(std::memcmp(built.data() + off, items[i].payload, items[i].size) == 0,
+              "each payload is where its entry says");
+
+        std::uint64_t real = 0;
+        std::memcpy(&real, entry + 0x10, sizeof(real));
+        check(real == items[i].size, "the unpadded size is the file's own");
+
+        end_of_previous = off + sz;
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -605,6 +659,7 @@ int main() {
     test_single_instance();
     test_counting_stub();
     test_rpf8_writer();
+    test_rpf8_multiple();
     test_logger_fallback();
     test_hunt();
     test_image_dump();

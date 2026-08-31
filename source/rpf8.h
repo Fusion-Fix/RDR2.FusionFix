@@ -73,6 +73,66 @@ inline constexpr std::uint16_t kVersion = 121;
     return data_offset(1) + align16(payload_size);
 }
 
+// One entry to put in an archive.
+struct Item {
+    const void* payload;
+    std::size_t size;
+    std::uint32_t name_hash;
+};
+
+// How big an archive holding these would be.
+inline std::size_t size_for_all(const Item* items, std::size_t count) {
+    std::size_t total = data_offset(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        total += align16(items[i].size);
+    }
+    return total;
+}
+
+// The general form: as many entries as there are files.
+//
+// Same rules as the single-entry case and one more that only shows up with
+// several: each payload starts on its own 16-byte boundary, because every
+// entry's offset is stored in those units. With one entry that is only true of
+// the first, which is why the self-test checks a second and a third.
+//
+// Entries are written in the order given, so entry `i` is index `i` -- and index
+// is what a store slot is pointed at.
+inline std::size_t build(unsigned char* out, const Item* items, std::size_t count) {
+    const std::size_t total = size_for_all(items, count);
+    std::memset(out, 0, total);
+
+    std::memcpy(out + 0x00, &kMagic, sizeof(kMagic));
+    const auto entries = static_cast<std::uint32_t>(count);
+    std::memcpy(out + 0x04, &entries, sizeof(entries));
+    const std::uint32_t names = 0;  // no name table
+    std::memcpy(out + 0x08, &names, sizeof(names));
+    std::memcpy(out + 0x0C, &kNoKey, sizeof(kNoKey));
+    std::memcpy(out + 0x0E, &kVersion, sizeof(kVersion));
+
+    std::size_t data_at = data_offset(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        unsigned char* entry = out + kHeaderSize + kEntrySize * i;
+        std::memcpy(entry + 0x00, &items[i].name_hash, sizeof(items[i].name_hash));
+        entry[0x04] = 0x00;
+        entry[0x05] = 0xFF;  // not encrypted
+        entry[0x06] = 0xFF;
+        entry[0x07] = 0x00;  // and not signature protected
+
+        const std::size_t stored = align16(items[i].size);
+        const std::uint64_t packed = pack_location(data_at, stored);
+        std::memcpy(entry + 0x08, &packed, sizeof(packed));
+        const std::uint64_t real_size = items[i].size;
+        std::memcpy(entry + 0x10, &real_size, sizeof(real_size));
+
+        if (items[i].payload != nullptr && items[i].size != 0) {
+            std::memcpy(out + data_at, items[i].payload, items[i].size);
+        }
+        data_at += stored;
+    }
+    return total;
+}
+
 // The smallest archive that is still an archive: one entry, no encryption, no
 // signature, no name table.
 //
