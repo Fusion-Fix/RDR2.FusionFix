@@ -30,7 +30,36 @@ constexpr Store kStores[] = {
     {"meta", 0x59B3E00},
     {"cloth", 0x5A8A810},
     {"expr", 0x5AD9CF0},
+
+    // Derived on 2026-08-31, by a recipe calibrated on two of the four above.
+    //
+    // A texture supplied through `update` was refused with "is in none of the 4
+    // stores", which is the answer that says which gap is next. Every store
+    // names itself in the image -- `TxdStore`, `FragmentStore`, once each -- and
+    // the constructor that takes the name is reached the same way each time:
+    //
+    //     the name string -> the one lea rdx that points at it
+    //     -> back to the prologue 48 8B C4 53 48 83 EC 40
+    //     -> the one E8 that calls it -> the lea rcx just before that call
+    //
+    // `this` arrives in rcx from the caller, so the instance is the caller's
+    // business and that lea is it. Run against ClipStore it produces 0x5A9B830
+    // and against ClothStore 0x5A8A810 -- the two addresses this project has
+    // been using for months, arrived at independently. That is the calibration.
+    {"txd", 0x5A9DC50},
+    {"frag", 0x5A8ABE0},
 };
+
+// Does this look like a store at all?
+//
+// The two entries above are derived rather than observed, and a wrong address
+// would be read as a store made of whatever happens to be there. The lookup
+// itself is nearly safe -- find_slot compares hashes exactly, so garbage almost
+// never answers -- but "nearly" is not a reason to skip four comparisons.
+bool plausible(const assetstore::Store& store) {
+    return store.slots != nullptr && store.flags != nullptr && store.stride != 0 &&
+           store.stride <= 0x100 && store.modulus != 0 && store.modulus < 0x100000;
+}
 
 constexpr const wchar_t* kFolder = L"update";
 
@@ -279,7 +308,7 @@ void bind(std::uintptr_t module_base, std::uint32_t image) {
         bool placed = false;
         for (const Store& where : kStores) {
             assetstore::Store store{};
-            if (!assetstore::read_store(module_base + where.rva, &store)) {
+            if (!assetstore::read_store(module_base + where.rva, &store) || !plausible(store)) {
                 continue;
             }
             const std::int32_t slot = assetstore::find_slot(store, item.hash);

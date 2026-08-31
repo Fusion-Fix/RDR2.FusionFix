@@ -3605,3 +3605,50 @@ and models need resource support".
 **And it sizes the fork's gap too**, since it is the same one. That branch
 replaces whole archives by path and cannot inject an entry at all; we can inject
 entries and cannot yet describe a resource. Neither has this qword.
+
+### Finding a store from its name, calibrated on two we already had
+
+The texture supplied through `update` came back "is in none of the 4 store(s)",
+which is the answer that names the next gap rather than hiding it: `.ytd` belongs
+to a store this project had never located.
+
+Every store names itself in the image, once each -- `TxdStore`, `DrawableStore`,
+`DwdStore`, `FragmentStore`, `MapDataStore` -- and the route from the name to the
+instance is the same every time:
+
+```
+the name string
+  -> the one lea rdx pointing at it              (+0x2B8758B for TxdStore)
+  -> back to the prologue 48 8B C4 53 48 83 EC 40
+  -> the one E8 that calls it
+  -> the lea rcx immediately before that call
+```
+
+`this` arrives in rcx from the caller, so the instance is the caller's business
+and that `lea` is it. The constructor itself is recognisable: it takes the name
+in rdx, writes two size constants into its frame, and ends by storing a vtable.
+
+**The calibration is what makes the results usable.** Run against `ClipStore` the
+recipe produces `0x5A9B830` and against `ClothStore` `0x5A8A810` -- the two
+addresses this project has been using since August, arrived at from a completely
+different direction. Two out of two.
+
+So:
+
+| store | address | how |
+|---|---|---|
+| ClipStore | `0x5A9B830` | known, and reproduced |
+| ClothStore | `0x5A8A810` | known, and reproduced |
+| **TxdStore** | **`0x5A9DC50`** | derived |
+| **FragmentStore** | **`0x5A8ABE0`** | derived |
+
+`MetaDataStore`, `DrawableStore`, `DwdStore` and `MapDataStore` use a different
+constructor shape and the prologue is not within reach of their name -- worth
+another look when one of them is needed, and MetaDataStore is already known
+anyway.
+
+Two false starts are worth recording because both looked like answers. The first
+took a `lea rcx` near the name and got `0x5A9B508` for four different stores --
+one global that several of these functions happen to sit next to. The second
+looked for the call *after* the name, and the call is nine bytes after it: the
+name is the last argument set up, so the instance is loaded before, not after.
