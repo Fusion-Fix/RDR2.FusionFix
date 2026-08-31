@@ -7,6 +7,8 @@
 #include <fstream>
 #include <string>
 
+#include <cctype>
+
 #include "assetstore.h"
 #include "log.h"
 #include "mem.h"
@@ -40,9 +42,54 @@ constexpr std::size_t kMaxFiles = 256;
 struct Item {
     std::string name;                  // core/countdown_timer
     std::uint32_t hash = 0;
-    std::vector<unsigned char> bytes;  // the file
+    std::vector<unsigned char> bytes;  // the file, header stripped if a resource
     std::uint32_t index = 0;           // its entry in the archive
+    std::uint8_t extension_id = 0;
+    bool resource = false;
+    std::uint64_t page_flags = 0;
 };
+
+// What byte 6 should say, from the file's suffix.
+std::uint8_t extension_id(const std::filesystem::path& file) {
+    std::string suffix = file.extension().string();
+    std::transform(suffix.begin(), suffix.end(), suffix.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const rpf8::Extension& known : rpf8::kExtensions) {
+        if (suffix == known.suffix) {
+            return known.id;
+        }
+    }
+    return 0;
+}
+
+// Is this a RAGE resource, and if so what does its header say?
+//
+// The page flags are copied out of the file rather than computed. What is not
+// established is whether the archive stores a resource with its header or
+// without: OpenIV writes one when it extracts, which suggests the archive does
+// not keep it, and every entry's on-disk size is 16-aligned so the sizes cannot
+// settle it either way.
+//
+// So the header is stripped, and this comment is the flag on that decision. If a
+// supplied texture comes out wrong, the sixteen bytes are the first thing to put
+// back.
+constexpr bool kStripResourceHeader = true;
+
+bool resource_header(std::vector<unsigned char>* bytes, std::uint64_t* flags) {
+    if (bytes->size() < rpf8::kResourceHeader) {
+        return false;
+    }
+    std::uint32_t magic = 0;
+    std::memcpy(&magic, bytes->data(), sizeof(magic));
+    if (magic != rpf8::kResourceMagic) {
+        return false;
+    }
+    std::memcpy(flags, bytes->data() + 8, sizeof(*flags));
+    if (kStripResourceHeader) {
+        bytes->erase(bytes->begin(), bytes->begin() + rpf8::kResourceHeader);
+    }
+    return true;
+}
 
 std::vector<Item> g_items;
 std::vector<unsigned char> g_archive;
@@ -142,9 +189,26 @@ bool collect(const std::filesystem::path& root) {
             logger::info("update: {} could not be read", it->path().string());
             continue;
         }
+
+        item.extension_id = extension_id(it->path());
+        if (item.extension_id == 0) {
+            logger::info("update: {} -- no id is known for that file type, skipped",
+                         it->path().string());
+            logger::info("update:   two are measured: .ymt is 0x0B and .ytd is 0x05. Guessing a");
+            logger::info("update:   third would be a silent wrong answer, so it is refused");
+            continue;
+        }
+
+        item.resource = resource_header(&item.bytes, &item.page_flags);
         item.index = static_cast<std::uint32_t>(g_items.size());
-        logger::info("update:   \"{}\" hash 0x{:08X}, {} bytes -> entry {}", item.name, item.hash,
-                     item.bytes.size(), item.index);
+        if (item.resource) {
+            logger::info("update:   \"{}\" hash 0x{:08X}, resource, {} bytes, pages"
+                         " 0x{:016X} -> entry {}",
+                         item.name, item.hash, item.bytes.size(), item.page_flags, item.index);
+        } else {
+            logger::info("update:   \"{}\" hash 0x{:08X}, {} bytes -> entry {}", item.name,
+                         item.hash, item.bytes.size(), item.index);
+        }
         g_items.push_back(std::move(item));
     }
     return !g_items.empty();
@@ -175,7 +239,8 @@ bool prepare() {
     std::vector<rpf8::Item> items;
     items.reserve(g_items.size());
     for (const Item& item : g_items) {
-        items.push_back({item.bytes.data(), item.bytes.size(), item.hash});
+        items.push_back({item.bytes.data(), item.bytes.size(), item.hash, item.extension_id,
+                         item.resource, item.page_flags});
     }
     g_archive.resize(rpf8::size_for_all(items.data(), items.size()));
     const std::size_t written = rpf8::build(g_archive.data(), items.data(), items.size());

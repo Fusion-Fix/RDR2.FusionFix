@@ -646,6 +646,47 @@ void test_rpf8_multiple() {
     }
 }
 
+// A resource entry, which differs from an ordinary one in three places.
+//
+// Measured on 2026-08-31 against ui_startup_textures: byte 7 bit 0 set, byte 6
+// carrying the file type, and the qword at +0x10 holding page flags instead of a
+// size. A texture written with any of those wrong is a texture the game either
+// refuses or reads as garbage, and neither failure names itself.
+void test_rpf8_resource() {
+    std::printf("rpf8 resource entry\n");
+
+    const char pixels[] = "pretend this is a texture";
+    constexpr std::uint64_t flags = 0x0017000200000300ull;  // from a real .ytd header
+
+    const rpf8::Item items[] = {
+        {pixels, sizeof(pixels), 0xAABBCCDD, 0x05, true, flags},
+        {pixels, sizeof(pixels), 0x11223344, 0x0B, false, 0},
+    };
+    std::vector<unsigned char> built(rpf8::size_for_all(items, 2));
+    rpf8::build(built.data(), items, 2);
+
+    const unsigned char* resource = built.data() + rpf8::kHeaderSize;
+    const unsigned char* ordinary = resource + rpf8::kEntrySize;
+
+    check(resource[0x06] == 0x05, "a texture is filed under its own type id");
+    check((resource[0x07] & 1) == 1, "and its resource bit is set");
+    check(ordinary[0x06] == 0x0B, "a widget under its");
+    check((ordinary[0x07] & 1) == 0, "with the bit clear");
+
+    std::uint64_t tail = 0;
+    std::memcpy(&tail, resource + 0x10, sizeof(tail));
+    check(tail == flags, "a resource carries page flags at +0x10");
+
+    std::memcpy(&tail, ordinary + 0x10, sizeof(tail));
+    check(tail == sizeof(pixels), "an ordinary file carries its size there instead");
+
+    // The offset and size fields must not care which kind it is.
+    std::uint64_t packed = 0;
+    std::memcpy(&packed, resource + 0x08, sizeof(packed));
+    check(rpf8::unpack_size(packed) >= sizeof(pixels), "the payload still fits");
+    check(rpf8::unpack_offset(packed) % 16 == 0, "and still starts aligned");
+}
+
 }  // namespace
 
 int main() {
@@ -660,6 +701,7 @@ int main() {
     test_counting_stub();
     test_rpf8_writer();
     test_rpf8_multiple();
+    test_rpf8_resource();
     test_logger_fallback();
     test_hunt();
     test_image_dump();

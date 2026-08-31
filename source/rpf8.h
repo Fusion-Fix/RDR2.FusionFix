@@ -73,11 +73,51 @@ inline constexpr std::uint16_t kVersion = 121;
     return data_offset(1) + align16(payload_size);
 }
 
+// A RAGE resource, as it looks on disk.
+//
+//     "RSC8"  u32 version  u64 page flags
+//
+// The page flags at +0x08 are the same qword an archive entry carries at +0x10.
+// Measured 2026-08-31: a `.ytd` header reads 0x0017000200000300 and a texture
+// entry in ui_startup_textures reads 0x000A000200000890 -- same layout, same
+// fields, different counts. So a resource's page layout does not have to be
+// computed, only copied.
+inline constexpr std::uint32_t kResourceMagic = 0x38435352;  // "RSC8"
+inline constexpr std::size_t kResourceHeader = 16;
+
+// What each file type is filed as, in an entry's byte 6.
+//
+// Two are measured: every entry of the widget archive reads 0x0B and every entry
+// of the texture archive reads 0x05, constant within each and different between
+// them. The rest are not known, and a file whose type is not in this table is
+// refused rather than guessed -- a wrong id here would be a silent wrong answer.
+struct Extension {
+    const char* suffix;
+    std::uint8_t id;
+};
+
+inline constexpr Extension kExtensions[] = {
+    {".ymt", 0x0B},
+    {".ytd", 0x05},
+};
+
 // One entry to put in an archive.
 struct Item {
     const void* payload;
     std::size_t size;
     std::uint32_t name_hash;
+
+    // Byte 6. Zero means "not set", which build() treats as an error the caller
+    // should already have caught.
+    std::uint8_t extension_id;
+
+    // Byte 7 bit 0, and the qword at +0x10.
+    //
+    // For an ordinary file the qword is the unpadded size and this is false. For
+    // a resource it is the page flags out of the file's own header, and the game
+    // reads it through GetDatResourceInfo rather than GetInMemorySize.
+    bool resource;
+    std::uint64_t page_flags;
 };
 
 // How big an archive holding these would be.
@@ -114,16 +154,19 @@ inline std::size_t build(unsigned char* out, const Item* items, std::size_t coun
     for (std::size_t i = 0; i < count; ++i) {
         unsigned char* entry = out + kHeaderSize + kEntrySize * i;
         std::memcpy(entry + 0x00, &items[i].name_hash, sizeof(items[i].name_hash));
-        entry[0x04] = 0x00;
+        entry[0x04] = 0x69;  // constant in both archives measured
         entry[0x05] = 0xFF;  // not encrypted
-        entry[0x06] = 0xFF;
-        entry[0x07] = 0x00;  // and not signature protected
+        entry[0x06] = items[i].extension_id != 0 ? items[i].extension_id : 0xFF;
+        entry[0x07] = items[i].resource ? 0x01 : 0x00;  // bit 0 is IsResource
 
         const std::size_t stored = align16(items[i].size);
         const std::uint64_t packed = pack_location(data_at, stored);
         std::memcpy(entry + 0x08, &packed, sizeof(packed));
-        const std::uint64_t real_size = items[i].size;
-        std::memcpy(entry + 0x10, &real_size, sizeof(real_size));
+
+        // The same eight bytes, read two ways depending on the bit above.
+        const std::uint64_t tail =
+            items[i].resource ? items[i].page_flags : static_cast<std::uint64_t>(items[i].size);
+        std::memcpy(entry + 0x10, &tail, sizeof(tail));
 
         if (items[i].payload != nullptr && items[i].size != 0) {
             std::memcpy(out + data_at, items[i].payload, items[i].size);
@@ -159,10 +202,10 @@ inline std::size_t build_single(unsigned char* out, const void* payload, std::si
 
     unsigned char* entry = out + kHeaderSize;
     std::memcpy(entry + 0x00, &name_hash, sizeof(name_hash));
-    entry[0x04] = 0x00;
+    entry[0x04] = 0x69;
     entry[0x05] = 0xFF;  // this entry's data is not encrypted
     entry[0x06] = 0xFF;
-    entry[0x07] = 0x00;  // bit 0 clear, and with it the per-entry signature path
+    entry[0x07] = 0x00;  // bit 0 clear: not a resource, and no signature block
 
     const std::uint64_t packed = pack_location(data_at, stored);
     std::memcpy(entry + 0x08, &packed, sizeof(packed));
