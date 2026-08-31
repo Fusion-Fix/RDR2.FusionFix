@@ -3850,9 +3850,15 @@ ulonglong load(store, int slot, longlong* request)
 Three things make this the right place, and all three are the opposite of what
 the archive route demanded.
 
-**`store` is a parameter, not a fixed instance.** One hook covers every store
-rather than one per type -- ClipStore, TxdStore, MetaDataStore and the rest all
-come through here.
+**~~`store` is a parameter, not a fixed instance.~~ Wrong, and corrected an hour
+later.** `+0x2BAB690` has exactly two references: one in `.pdata` and one at
+`0x7ff76d07f818`, inside `.rdata`. That is a vtable entry, so the function is one
+class's virtual and `store` being a parameter is simply `this`. It covers one
+store type, not all of them, and LML hooking two of these means two store types.
+
+Which is what this document already said on 2026-08-29 -- "slot 10 of the store
+whose object is at +0x5A89F40" -- and it is the second time in one evening that
+not re-reading these notes cost something.
 
 **The identity is already computed.** `*(int *)(store + 8) + slot` is the
 streaming index, which is exactly the key `provider` already works in. A hook
@@ -3875,3 +3881,40 @@ them.
 from, and whether `reader` can be pointed at a file of ours. Everything after it
 -- building the asset, registering it under base index plus slot -- is the game's
 own code doing the work it already does.
+
+### One level down: the source is the request, not the reader
+
+```c
+// +0x2BAB690 calls
+FUN_7ff76bfefe14(reader, desc)
+    -> FUN_7ff76bfda830(reader, desc, byteswap, flag)
+```
+
+and `FUN_7ff76bfda830` turns out not to read a file at all. It writes a vtable
+into its first argument, pulls fields out of its second through a helper, and
+byte-swaps every one of them when the third argument is 1 -- big-endian source
+data, which is to say console assets. Then it walks three arrays of 0x20, 0x18
+and 0x10 byte records doing the same.
+
+That is **deserialisation**, and it settles which way round the two objects go:
+`reader` -- `(*request)[+8]` -- is the **destination being built**, and `desc` is
+the **source**. My reading in the entry above had them the other way about.
+
+So the data comes from `desc`, and `desc` is built one line earlier by
+
+```c
+FUN_7ff76c010758(desc, *request, request[1], byte at request+0x11, request[2])
+```
+
+out of `*request`. **`*request` is the file request**, and the function that
+closes it at the end of the load -- `FUN_7ff76c010fbc(*request, 0)` -- agrees.
+
+**So the substitution point is `*request`**, one field, before the descriptor is
+built from it. Not the entry format, not the reader, and not the deserialiser,
+which is type-specific and does exactly what it should once it is given the right
+bytes.
+
+That is also the shape `assetload` was probing in August at `+0x2BAB380`, which
+is ClipStore's member of the same family. The probe concluded "too late to supply
+data" because it looked at what slot 10 *receives*; this is the same call one
+argument earlier, at the thing slot 10 receives it **from**.
