@@ -3749,3 +3749,34 @@ above is its.
 That is a fact about `RDR2.exe` -- an address in the game and a jump target --
 rather than about anybody's source, which is the same distinction this tool was
 built on in August.
+
+### The resource chain runs, and the payload is not acceptable
+
+2026-08-31, 23:02. With the bind back at forty-five seconds the beard slot was
+free and took the write:
+
+```
+update: "core/countdown_timer" meta slot 423, 0048:027 -> 0001:000
+update: "stream/beards/0xA5804433" txd slot 46998, 0E39:033 -> 0001:001
+update: 2 of 2 file(s) in place
+```
+
+The game then read that entry and died with its own `Unknown error FFFFFFFF`.
+
+**That is a better failure than it looks.** Everything up to the read now works
+for a resource: the name resolved through TxdStore, the derived store address
+answered, the entry was accepted, the slot took the binding. What is wrong is how
+the payload is framed, not whether any of this is reachable -- and the previous
+crash, which was the early bind, is separately confirmed as a different fault
+since this run bound late and still crashed.
+
+**The sixteen-byte RSC8 header goes back in first**, because it was the
+acknowledged guess: stripped on the reasoning that OpenIV writes one when it
+extracts. Nothing measured it.
+
+If that is not it, the next two suspects in order are the compressor field --
+`0` in ours against `2` in every shipped entry examined -- and the extension id.
+One at a time, because three changes at once make a working run uninformative.
+
+**The LML question got no data.** The crash came at eighty seconds and the detour
+report that would have named its hooks runs at a hundred and eighty.

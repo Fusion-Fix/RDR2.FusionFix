@@ -101,10 +101,18 @@ std::uint8_t extension_id(const std::filesystem::path& file) {
 // not keep it, and every entry's on-disk size is 16-aligned so the sizes cannot
 // settle it either way.
 //
-// So the header is stripped, and this comment is the flag on that decision. If a
-// supplied texture comes out wrong, the sixteen bytes are the first thing to put
-// back.
-constexpr bool kStripResourceHeader = true;
+// Was stripped, and that was wrong, or at least it is the first thing to change.
+//
+// 2026-08-31: with it stripped, the texture bound cleanly -- txd slot 46998,
+// 0E39:033 -> 0001:001, "2 of 2 file(s) in place" -- and the game died with its
+// own Unknown error FFFFFFFF as soon as it read the entry. The chain works and
+// the bytes are not acceptable, which narrows the fault to how the payload is
+// framed rather than to whether any of this is possible.
+//
+// The sixteen bytes go back in first because they were the acknowledged guess.
+// If it still fails, the next suspects in order are the compressor field, which
+// is 0 here while every shipped entry reads 2, and the extension id.
+constexpr bool kStripResourceHeader = false;
 
 bool resource_header(std::vector<unsigned char>* bytes, std::uint64_t* flags) {
     if (bytes->size() < rpf8::kResourceHeader) {
