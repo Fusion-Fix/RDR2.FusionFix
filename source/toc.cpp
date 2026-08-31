@@ -38,6 +38,28 @@ struct Subject {
 };
 
 constexpr Subject kSubjects[] = {
+    // The comparison that sizes the loose-file question.
+    //
+    // Everything this project has written so far sets an entry's "is a resource"
+    // bit to zero, because the only file it ever supplied was a widget. Textures
+    // and models are resources, and they are what anyone would actually want to
+    // replace. What the streaming code asks about them is known by name from
+    // RageOpenRDR2's fiCollection.h -- IsResource, GetCompressorId,
+    // GetDatResourceInfo, GetInMemorySize -- and our own census watched those
+    // slots being called. What is not known is which bits of the 24-byte entry
+    // answer them.
+    //
+    // A resource entry beside a non-resource one answers that by subtraction.
+    // 0044 is textures, 0048 is the widget archive the timer came out of, and
+    // its entry 0x027 is already decoded field by field in the research notes.
+    //
+    // One detail makes this worth measuring rather than assuming: the interface
+    // spells that method `GetDatResourceInfo(void* data, uint16_t)` -- it takes
+    // the *data*. If the page layout comes out of the file's own header rather
+    // than the entry, then supplying a resource is very nearly free, because a
+    // file copied out of the game already carries it.
+    {0x0044, "ui_startup_textures -- resources, for comparison"},
+
     // The widget archive the Blood Money update replaced. 457 entries against
     // the base game's 401, and it is the only one of the two the game gives an
     // image id -- so there is no base copy to point a slot back at, and the
@@ -146,6 +168,10 @@ constexpr std::size_t kTableField = 0x78;
 constexpr std::size_t kEntryBase = 0x110;
 constexpr std::size_t kEntryStride = 24;
 
+// Enough of them to see whether a field is constant for an archive or varies by
+// file, which is the difference between a format flag and a per-entry one.
+constexpr std::uint32_t kEntriesShown = 10;
+
 struct Hunted {
     const char* name;
     std::uint32_t hash;
@@ -180,7 +206,8 @@ bool read_bytes(std::uintptr_t from, std::uint8_t* to, std::size_t count) {
     }
 }
 
-void scan_entries(std::uint32_t image, std::uintptr_t object, std::uint32_t count) {
+void scan_entries(std::uint32_t image, std::uintptr_t object, std::uint32_t count,
+                  std::uintptr_t name_fn) {
     std::uintptr_t table = 0;
     if (!assetstore::read_pointer(object + kTableField, &table) || table == 0) {
         logger::info("toc: {:04X} -- no entry table at +0x{:X}", image, kTableField);
@@ -189,19 +216,46 @@ void scan_entries(std::uint32_t image, std::uintptr_t object, std::uint32_t coun
     logger::info("toc: {:04X} entry table at 0x{:016X}, {} entries of {} bytes", image, table,
                  count, kEntryStride);
 
-    // The first entries in full, so the shape of one is on record whatever the
-    // hunt turns up.
-    for (std::uint32_t i = 0; i < 4 && i < count; ++i) {
+    // The first entries in full, and taken apart.
+    //
+    // Raw as well as decoded, because the decoding is this project's own reading
+    // of the accessors and the raw bytes are what anyone would check it against.
+    for (std::uint32_t i = 0; i < kEntriesShown && i < count; ++i) {
         std::uint8_t bytes[kEntryStride]{};
-        if (read_bytes(table + kEntryBase + static_cast<std::size_t>(i) * kEntryStride, bytes,
-                       sizeof(bytes))) {
-            std::string hex;
-            for (std::uint8_t b : bytes) {
-                char pair[4]{};
-                std::snprintf(pair, sizeof(pair), "%02X", b);
-                hex += pair;
-            }
-            logger::info("toc:   entry {:03X}  {}", i, hex);
+        if (!read_bytes(table + kEntryBase + static_cast<std::size_t>(i) * kEntryStride, bytes,
+                        sizeof(bytes))) {
+            continue;
+        }
+        std::string hex;
+        for (std::uint8_t b : bytes) {
+            char pair[4]{};
+            std::snprintf(pair, sizeof(pair), "%02X", b);
+            hex += pair;
+        }
+        logger::info("toc:   entry {:03X}  {}", i, hex);
+
+        std::uint32_t name_hash = 0;
+        std::uint64_t packed = 0;
+        std::uint64_t in_memory = 0;
+        std::memcpy(&name_hash, bytes + 0x00, sizeof(name_hash));
+        std::memcpy(&packed, bytes + 0x08, sizeof(packed));
+        std::memcpy(&in_memory, bytes + 0x10, sizeof(in_memory));
+
+        const std::uint64_t on_disk = (packed & 0x0FFFFFFFull) << 4;
+        const std::uint64_t offset = (packed >> 24) & 0x7FFFFFF0ull;
+        const std::uint32_t compressor = static_cast<std::uint32_t>(packed >> 0x3B);
+
+        logger::info("toc:     hash 0x{:08X}  ext 0x{:02X}  key 0x{:02X}  b6 0x{:02X}"
+                     "  b7 0x{:02X} (bit0 {})",
+                     name_hash, bytes[4], bytes[5], bytes[6], bytes[7], bytes[7] & 1);
+        logger::info("toc:     offset {}  on disk {}  in memory {}  compressor {}", offset, on_disk,
+                     in_memory, compressor);
+
+        char name[0x100]{};
+        if (name_fn != 0 &&
+            call_name(name_fn, reinterpret_cast<void*>(object), (image << 16) | i, name) &&
+            name[0] != 0) {
+            logger::info("toc:     \"{}\"", name);
         }
     }
 
@@ -316,7 +370,7 @@ void enumerate(std::uintptr_t module_base, std::uintptr_t array, const Subject& 
     logger::info("toc: {:04X} confirms its id and reports {} entries -- {}", subject.image, count,
                  subject.why);
 
-    scan_entries(subject.image, object, count);
+    scan_entries(subject.image, object, count, name_fn);
 }
 
 DWORD WINAPI run(LPVOID parameter) {
