@@ -77,6 +77,7 @@ struct Item {
     bool resource = false;
     std::uint64_t page_flags = 0;
     bool hashed_name = false;  // the file was named 0x…, so the hash is its own
+    bool reported = false;  // a refusal is worth saying once, not once a second
 };
 
 // What byte 6 should say, from the file's suffix.
@@ -124,6 +125,7 @@ bool resource_header(std::vector<unsigned char>* bytes, std::uint64_t* flags) {
 std::vector<Item> g_items;
 std::vector<unsigned char> g_archive;
 bool g_bound = false;
+std::size_t g_last_done = static_cast<std::size_t>(-1);
 
 HMODULE self() {
     HMODULE module = nullptr;
@@ -292,19 +294,19 @@ std::size_t entry_count() { return g_items.size(); }
 
 const std::vector<unsigned char>& archive() { return g_archive; }
 
-void bind(std::uintptr_t module_base, std::uint32_t image) {
+bool bind(std::uintptr_t module_base, std::uint32_t image) {
     if (g_bound || g_items.empty()) {
-        return;
+        return true;
     }
 
     std::uintptr_t table = 0;
     if (!assetstore::read_pointer(module_base + assetstore::kStreamTable, &table) || table == 0) {
         logger::info("update: the streaming table could not be read");
-        return;
+        return false;
     }
 
     std::size_t done = 0;
-    for (const Item& item : g_items) {
+    for (Item& item : g_items) {
         bool placed = false;
         for (const Store& where : kStores) {
             assetstore::Store store{};
@@ -331,7 +333,10 @@ void bind(std::uintptr_t module_base, std::uint32_t image) {
             }
 
             if ((stream[1] & assetstore::kStateMask) != 0) {
-                logger::info("update: \"{}\" is loaded right now -- will try again", item.name);
+                if (!item.reported) {
+                    item.reported = true;
+                    logger::info("update: \"{}\" is loaded right now -- will try again", item.name);
+                }
                 placed = true;
                 break;
             }
@@ -347,7 +352,10 @@ void bind(std::uintptr_t module_base, std::uint32_t image) {
             }
             if (*reinterpret_cast<const std::uint32_t*>(bytes + 8) != 0 ||
                 *reinterpret_cast<void* const*>(bytes) != nullptr) {
-                logger::info("update: \"{}\" is referenced right now -- will try again", item.name);
+                if (!item.reported) {
+                    item.reported = true;
+                    logger::info("update: \"{}\" is referenced right now -- will try again", item.name);
+                }
                 placed = true;
                 break;
             }
@@ -381,10 +389,14 @@ void bind(std::uintptr_t module_base, std::uint32_t image) {
         }
     }
 
+    if (done != g_last_done || done == g_items.size()) {
+        g_last_done = done;
+        logger::info("update: {} of {} file(s) in place", done, g_items.size());
+    }
     if (done == g_items.size()) {
         g_bound = true;
     }
-    logger::info("update: {} of {} file(s) in place", done, g_items.size());
+    return g_bound;
 }
 
 }  // namespace provider

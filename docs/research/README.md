@@ -3652,3 +3652,36 @@ took a `lea rcx` near the name and got `0x5A9B508` for four different stores --
 one global that several of these functions happen to sit next to. The second
 looked for the call *after* the name, and the call is nine bytes after it: the
 name is the last argument set up, so the instance is loaded before, not after.
+
+### TxdStore confirmed, and why the timer only ever worked by luck
+
+The derived address answered. With `0x5A9DC50` in the list the texture stopped
+being "in none of the stores" and became:
+
+```
+update: "stream/beards/0xA5804433" is loaded right now -- will try again
+```
+
+A different refusal entirely, and the store having recognised the hash is the
+confirmation the address needed.
+
+**But "will try again" was not true**, and finding that out is worth more than
+the address. `bind` ran once, forty-five seconds in. A store slot can only be
+repointed while its asset is unloaded, and forty-five seconds into a session the
+game has been drawing Arthur for half a minute -- his beard is loaded and stays
+loaded.
+
+**The countdown timer only went in because nobody was looking at a countdown.**
+Its asset reads `pointer 0x0, 0 references` on any ordinary run, so the guard let
+it through and the whole chain looked settled. It was settled for assets nothing
+uses, which is a much smaller claim than the one that was made.
+
+So the loop now starts at three seconds instead of forty-five, takes the image id
+the moment the archive appears, and keeps trying for four minutes. Each refusal
+is reported once per file rather than once per attempt.
+
+**What that does not fix**, and it should be said now rather than discovered
+later: an asset the game loads during startup and never releases cannot be
+rebound this way at all. The window is "after our archive is mounted, before the
+asset is first loaded", and for some assets that window may not exist. Beards
+will say which kind this one is.

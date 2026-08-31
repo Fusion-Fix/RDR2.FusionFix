@@ -85,6 +85,11 @@ bool prepare();
 [[nodiscard]] const std::vector<unsigned char>& archive();
 
 // Once the archive has an image id: point every file's slot at its entry.
-void bind(std::uintptr_t module_base, std::uint32_t image);
+// True once every file is in place, so the caller can stop asking.
+//
+// Called repeatedly: a slot can only be repointed while its asset is unloaded,
+// and an asset the game is using right now will refuse until it is not. Each
+// refusal is reported once per file rather than once per attempt.
+bool bind(std::uintptr_t module_base, std::uint32_t image);
 
 }  // namespace provider

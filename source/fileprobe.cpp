@@ -170,8 +170,21 @@ bool read_pointer_guarded(std::uintptr_t from, std::uintptr_t* out) {
 }
 
 DWORD WINAPI ask_the_object(LPVOID) {
-    // Late enough that mounting has finished.
-    Sleep(45 * 1000);
+    // Early, and then again.
+    //
+    // Forty-five seconds was late enough for mounting and far too late for
+    // binding. A store slot can only be repointed while its asset is unloaded,
+    // and the run of 2026-08-31 showed exactly that: the countdown timer, which
+    // nothing was using, went in -- and a beard texture came back "loaded right
+    // now", because by then the game had been drawing Arthur for half a minute.
+    //
+    // The timer only ever worked because nobody was looking at a countdown. So
+    // this waits a second at a time instead, takes the archive's id the moment it
+    // appears, and keeps trying for the things that were busy.
+    constexpr unsigned kFirstLookMs = 3000;
+    constexpr unsigned kIntervalMs = 1000;
+    constexpr unsigned kAttempts = 240;
+    Sleep(kFirstLookMs);
 
     // No remembered pointer, and no calls.
     //
@@ -218,6 +231,11 @@ DWORD WINAPI ask_the_object(LPVOID) {
 
     std::uint32_t mounted = 0;
     std::uint32_t found = kMaxImages;
+    for (unsigned look = 0; look < kAttempts && found == kMaxImages; ++look) {
+        if (look != 0) {
+            Sleep(kIntervalMs);
+        }
+        mounted = 0;
     for (std::uint32_t i = 0; i < length; ++i) {
         std::uintptr_t object = 0;
         if (!read_pointer_guarded(array + static_cast<std::uintptr_t>(i) * 8, &object) ||
@@ -242,6 +260,7 @@ DWORD WINAPI ask_the_object(LPVOID) {
             found = i;
         }
     }
+    }
 
     logger::info("fileprobe: {} mounted archive(s) in the image array", mounted);
     if (found == kMaxImages) {
@@ -249,12 +268,18 @@ DWORD WINAPI ask_the_object(LPVOID) {
         return 0;
     }
     logger::info("fileprobe: ours is mounted as image {:04X}", found);
-    logger::info("fileprobe:   so a store slot can be pointed at ({:04X} << 16) | 0", found);
 
     // The image id is found rather than assumed. It was 0001 the first time and
     // there is no reason it has to stay that -- ids are handed out in mount
     // order, and we changed the mount order by existing.
-    provider::bind(g_module_base, found);
+    for (unsigned attempt = 0; attempt < kAttempts; ++attempt) {
+        if (provider::bind(g_module_base, found)) {
+            return 0;
+        }
+        Sleep(kIntervalMs);
+    }
+    logger::info("fileprobe: gave up after {} s -- see the update lines for what was busy",
+                 kAttempts * kIntervalMs / 1000);
     return 0;
 }
 
