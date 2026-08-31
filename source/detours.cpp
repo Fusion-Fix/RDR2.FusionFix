@@ -125,7 +125,6 @@ void report_now(std::uintptr_t module_base) {
         reinterpret_cast<const RuntimeFunction*>(module_base + dir.VirtualAddress);
     const std::size_t count = dir.Size / sizeof(RuntimeFunction);
     const std::vector<Module> modules = loaded_modules();
-    const Module* ours = owner_of(modules, reinterpret_cast<std::uintptr_t>(&report_now));
 
     logger::info("detours: walking {} function starts in RDR2.exe", count);
 
@@ -161,14 +160,22 @@ void report_now(std::uintptr_t module_base) {
         // not somebody's hook. Only a jump that leaves the module is a redirect.
         // A target belonging to no module is a hooking library's trampoline,
         // which MinHook allocates near the function it detours rather than
-        // inside any image. The first run reported ten of those as
-        // "<unmapped>" and they were all ours -- the data-file resolver,
-        // GetDevice, the metadata parser. Naming them costs one comparison and
-        // saves reading the list twice.
+        // inside any image.
+        //
+        // These used to be labelled "probably RDR2.FusionFix.asi", which was true
+        // while this plugin was the only thing here using MinHook and becomes a
+        // lie the moment anything else is. Lenny's Mod Loader uses it too, and a
+        // run with that installed is the one this tool was built for.
+        //
+        // There is no way to tell two MinHook trampolines apart by address, so
+        // they are not labelled at all. What separates them is the baseline: a
+        // run without the other loader lists exactly this plugin's hooks, and
+        // anything beyond that list on a later run belongs to whoever else is
+        // here. The baseline as of 2026-08-31 is seventeen and is written down in
+        // docs/research/README.md.
         const Module* owner = owner_of(modules, target);
         if (owner == nullptr) {
-            hits.push_back({at, target, ours != nullptr ? "trampoline (probably " + ours->name + ")"
-                                                        : "trampoline (no module)"});
+            hits.push_back({at, target, "trampoline (unmapped -- diff against the baseline)"});
             continue;
         }
         if (owner->contains(module_base)) {
@@ -197,7 +204,7 @@ void report_now(std::uintptr_t module_base) {
             logger::info("detours: {}", current);
         }
         ++in_group;
-        if (in_group <= 40) {
+        if (in_group <= 200) {
             logger::info("detours:   RDR2.exe +0x{:X}  ->  0x{:016X}", hit.at - module_base,
                          hit.to);
         }

@@ -3722,3 +3722,30 @@ looked, and widening it needs a different mechanism than repointing a slot --
 most likely getting our archive mounted before the stores are filled, so the
 game's own registration picks our entry up rather than us overwriting it
 afterwards.
+
+### The detour baseline, so a later run can be subtracted from it
+
+2026-08-31, this plugin alone, probes and all. Seventeen functions in `RDR2.exe`
+are redirected, every one of them ours:
+
+```
++0x170028   +0x3193CC   +0x3200E8   +0x46A570   +0x564F38   +0x57A458
++0xE3BAB4   +0x25A82CC  +0x25A8928  +0x25A8970  +0x25A8C74  +0x25ADDD4
++0x25B260C  +0x25DD50C  +0x2B40ADC  +0x2BAB380  +0x2C7F9A8
+```
+
+`detours` used to label unmapped jump targets "probably RDR2.FusionFix.asi",
+which was true while this was the only thing here using MinHook and becomes a lie
+the moment anything else is. Two MinHook trampolines cannot be told apart by
+address, so they are no longer labelled -- this list is what separates them.
+
+**The run this is for.** Lenny's Mod Loader has had a working `stream` folder for
+years, which is exactly the thing this project got stuck on: getting a loose file
+into a store slot for an asset the game holds. So the answer exists and is not
+ours. A session with LML installed *and a stream-folder mod in it* would show
+which of the game's own functions it redirects, and anything beyond the seventeen
+above is its.
+
+That is a fact about `RDR2.exe` -- an address in the game and a jump target --
+rather than about anybody's source, which is the same distinction this tool was
+built on in August.
