@@ -3780,3 +3780,50 @@ One at a time, because three changes at once make a working run uninformative.
 
 **The LML question got no data.** The crash came at eighty seconds and the detour
 report that would have named its hooks runs at a hundred and eighty.
+
+### Where the resource line ends, and where it should have started
+
+Two guesses, two runs, two crashes. Laying our entry beside a real one shows the
+whole remaining difference is two fields:
+
+```
+ours : 33 44 80 A5 69 FF 05 01 92 90 00 40 01 00 00 00 00 03 00 00 02 00 17 00
+real : 68 02 69 13 69 71 05 01 C3 28 00 A0 ED A5 00 10 90 08 00 00 02 00 0A 00
+                    ^^ key FF against 71          compressor 0 against 2
+```
+
+The extension id and the resource bit match. What differs is that ours is
+unencrypted and uncompressed -- and **no unencrypted or uncompressed resource
+entry is known to exist**. `shaders_x64.rpf` has key `0xFF` and compressor 0, and
+its entries are not resources. Every resource entry seen anywhere is both. It is
+entirely possible the resource load path does not honour the sentinels, and
+nothing on disk can settle that, because the only unencrypted data in the
+installation is not a resource.
+
+**And the run that would have tested the header hypothesis never tested it.** The
+non-crashing session read `1 of 2 file(s) in place` -- the beard was "loaded right
+now" and never bound, so the game never read our entry. "No crash without LML" was
+not evidence about the payload; the crash correlates exactly with `2 of 2`, and
+LML was only ever the lever that left the slot free at forty-five seconds.
+
+### The route that was in these notes all along
+
+`docs/research/README.md`, 2026-08-29, on what Lenny's Mod Loader hooks:
+
+> `+0x2BAB690` is an asset-store method. It takes `(store, slot, request)`,
+> computes `*(int *)(store + 8) + slot` [...] and loads the resource.
+
+That is the `stream` folder, and it is not the path layer. **LML builds no
+archive.** It intercepts the load and hands over bytes, which is why it needs no
+entry format, no page flags, no compressor and no key -- the three things that
+have now cost two crashes.
+
+The prologue confirms the shape from the bytes: `rcx` the store, `edx` the slot,
+`r8` a request whose `+0x00` is a pointer, with bytes at `+0x10` and `+0x11`.
+Reading the rest by hand is exactly the move that cost those runs, and it wants
+the decompiler rather than more squinting.
+
+**So the archive route keeps what it earned** -- `.ymt` through a known store,
+which is the timer and works -- and resources belong at `+0x2BAB690`, where the
+question is "what bytes does this want" rather than "is our twenty-four byte
+entry byte-perfect".
