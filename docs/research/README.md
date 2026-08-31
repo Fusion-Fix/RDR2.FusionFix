@@ -3918,3 +3918,53 @@ That is also the shape `assetload` was probing in August at `+0x2BAB380`, which
 is ClipStore's member of the same family. The probe concluded "too late to supply
 data" because it looked at what slot 10 *receives*; this is the same call one
 argument earlier, at the thing slot 10 receives it **from**.
+
+### `*request` is a page list, not a filename
+
+`FUN_7ff76c010758(desc, request, ...)` decompiled:
+
+```c
+desc[0] = request;
+desc[1] = TLS[+0x14c8];  TLS[+0x14c8] = desc;   // push onto a per-thread stack
+count   = request[0] + request[1];               // two byte counters, summed
+
+for (i = 0; i < count; i++) {
+    desc[...] = *(u64 *)(request + i*0x18 + 0x10);   // a pointer
+    desc[...] = *(u64 *)(request + i*0x18 + 0x18);   // another
+    desc[...] = *(u64 *)(request + i*0x18 + 0x20) & 0x00FFFFFFFFFFFFFF;
+}
+```
+
+Two counters -- almost certainly virtual and physical pages -- then records of
+`0x18` bytes from `+0x10`, each holding two pointers and a 56-bit field. **The
+pages already exist by the time this runs.** The descriptor wraps them, pushes
+itself onto a thread-local stack, and the deserialiser reads fields out of it.
+
+That agrees with what `assetload` measured in August at the other end: prepared
+resource pages, no file header, nothing left to supply.
+
+**So the previous entry's "the substitution point is `*request`, one field" was
+too optimistic**, and this is the third correction of the evening. Intervening
+here means writing into those page buffers, not naming a different file.
+
+### Where that actually leaves it
+
+Writing into the buffers means laying our file out in the page layout the game
+has already allocated -- so the page flags come back, but on our side rather than
+in an archive entry, and with one decisive difference:
+
+| | the archive route, which failed twice tonight | the page buffers |
+|---|---|---|
+| what has to be right | compressor, key id, extension id and a page-flag qword, four undocumented fields guessed from two examples | the layout the game has itself just computed |
+| where the numbers are | nowhere -- inferred from other archives' entries | in the request, at runtime, readable |
+| what a wrong guess costs | `Unknown error FFFFFFFF` | a probe that prints numbers |
+
+The difference is not the amount of work. It is that one of them can be read off
+and the other had to be guessed, and everything that went wrong tonight went
+wrong in the guessing.
+
+**Next**, and it is a probe rather than a question: hook one of these load
+methods -- `assetload` already hooks ClipStore's at `+0x2BAB380` -- and print the
+request. Two counters, the record array, and the sizes behind those pointers.
+That says whether a file of ours can be poured into them, and it says it in
+numbers.
