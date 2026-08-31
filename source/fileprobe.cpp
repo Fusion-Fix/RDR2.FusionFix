@@ -16,6 +16,7 @@
 #include "log.h"
 #include "mem.h"
 #include "rpf8.h"
+#include "timerfix.h"
 
 namespace fileprobe {
 namespace {
@@ -239,6 +240,11 @@ DWORD WINAPI ask_the_object(LPVOID) {
     }
     logger::info("fileprobe: ours is mounted as image {:04X}", found);
     logger::info("fileprobe:   so a store slot can be pointed at ({:04X} << 16) | 0", found);
+
+    // The image id is found rather than assumed. It was 0001 the first time and
+    // there is no reason it has to stay that -- ids are handed out in mount
+    // order, and we changed the mount order by existing.
+    timerfix::rebind(g_module_base, found);
     return 0;
 }
 
@@ -346,6 +352,32 @@ bool hook_one(const std::vector<mem::NamedRegion>& sections, const char* signatu
 
 // Writes the archive we want the game's opinion of.
 bool write_mini_archive(const std::filesystem::path& where, std::string& error) {
+    // A real asset if one is on offer, and the prose line otherwise.
+    //
+    // The prose was for the question "does the game accept an archive we built",
+    // which it answered. A payload nothing ever asks for cannot answer the next
+    // one, so when `update\core\countdown_timer.ymt` is there it goes in
+    // instead, under the name the store looks it up by.
+    std::vector<unsigned char> real;
+    std::uint32_t real_hash = 0;
+    if (timerfix::payload(&real, &real_hash)) {
+        std::vector<unsigned char> bytes(rpf8::size_for(real.size()));
+        const std::size_t written =
+            rpf8::build_single(bytes.data(), real.data(), real.size(), real_hash);
+        std::ofstream out(where, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error = "could not be opened for writing";
+            return false;
+        }
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(written));
+        if (!out) {
+            error = "could not be written";
+            return false;
+        }
+        return true;
+    }
+
     const char payload[] =
         "RDR2.FusionFix -- one entry, no encryption, no signature. If ParseHeader accepted the "
         "archive holding this, a file provider is possible.";

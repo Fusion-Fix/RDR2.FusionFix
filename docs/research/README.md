@@ -3424,3 +3424,36 @@ The file route is unchanged and nearly complete: MetaDataStore slot 423,
 addresses: the candidate blocks overlap heavily, so the same string is reported
 once per block that contains it. Deduplicate by address before reading the counts
 as counts.
+
+### A fork of RageOpenRDR2, and a number it confirms
+
+`WesternSpace/RageOpenRDR2`, branch `relative-redirect`, found by rschi. Seventeen
+commits ahead of its own master, and three things in it are worth having.
+
+**It confirms our vtable count independently.** Its device-logging hooks patch
+the packfile vtable with `hook_vft(logger, 115)` -- 115 slots, which is exactly
+what `packprobe` measured by walking until the entries stopped being code
+pointers. Two unrelated methods, same number.
+
+**It names three functions we did not have**, each by signature:
+
+| function | what it is for |
+|---|---|
+| `rage::fiDeviceRelative::Init(path, allowRoot, parent)` | build a device that maps a folder |
+| `rage::fiDeviceRelative::MountAs(mountPoint)` | mount it under a name |
+| `rage::fiPackfile::Init(fileName, ...)` | open an archive by name |
+
+The last one matters most here. Everything this project has mounted so far went
+in by substituting a path the game was already asking for, which works and is a
+hack: it needs a path that exists to be asked for and does not matter if it is
+displaced. `fiPackfile::Init` is the game's own "open this archive", and calling
+it would mean mounting ours without standing on anything.
+
+**And `fiDeviceRelative` is the shape a loose-file loader would take**, which is
+the thing the upstream author said in May was still in the works. It does not
+help the timer -- the device layer never sees `.ymt` -- but it is the answer to
+"how would a folder of files be presented", and it is a game class rather than
+something to invent.
+
+None of it is used yet, deliberately. The timer fix below changes one thing at a
+time, and the mounting route it uses is the one already proved.
