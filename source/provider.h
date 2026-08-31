@@ -73,6 +73,14 @@ inline bool parse_hash_name(const char* name, std::uint32_t* out) {
 // absent, which is the normal state.
 bool prepare();
 
+// How many entries the archive has.
+//
+// Asked rather than assumed. fileprobe identifies our archive among the game's
+// own by "key 0x00FF and this many entries", and that number was written into it
+// as a literal 1 when the archive only ever held one file. The first run with
+// two silently failed to recognise its own work and reported it as not mounted.
+[[nodiscard]] std::size_t entry_count();
+
 // The archive bytes, valid after prepare() returned true.
 [[nodiscard]] const std::vector<unsigned char>& archive();
 

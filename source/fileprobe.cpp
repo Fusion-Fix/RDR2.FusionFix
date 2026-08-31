@@ -186,9 +186,14 @@ DWORD WINAPI ask_the_object(LPVOID) {
     // object's table is at +0x78 and the table is the file header -- magic,
     // entry count and key id, all in the first fourteen bytes.
     //
-    // Ours is the one with key 0x00FF and a single entry. shaders_x64.rpf is the
-    // other 0xFF archive and has four entries; rowpack_0.rpf has one entry and a
-    // real key.
+    // Ours is the one with key 0x00FF and as many entries as we wrote into it.
+    // That count is asked for rather than assumed: it was a literal 1 here while
+    // the archive only ever held one file, and the first run with two failed to
+    // recognise its own work and called it not mounted.
+    //
+    // shaders_x64.rpf is the only other 0xFF archive in the installation and has
+    // four entries, so the pair is still unambiguous unless we ever ship exactly
+    // four files -- which the log line below would make obvious.
     constexpr std::uintptr_t kImageArray = 0x5431A20;
     constexpr std::uintptr_t kArrayLength = 0x1C67A6C;
     constexpr std::uint32_t kRpf8 = 0x52504638;
@@ -205,6 +210,11 @@ DWORD WINAPI ask_the_object(LPVOID) {
         length > kMaxImages) {
         length = kMaxImages;
     }
+
+    const auto expected = static_cast<std::uint32_t>(
+        provider::entry_count() != 0 ? provider::entry_count() : 1);
+    logger::info("fileprobe: looking for key 0x00FF with {} entr{}", expected,
+                 expected == 1 ? "y" : "ies");
 
     std::uint32_t mounted = 0;
     std::uint32_t found = kMaxImages;
@@ -228,7 +238,7 @@ DWORD WINAPI ask_the_object(LPVOID) {
         }
         ++mounted;
         const std::uint16_t key = static_cast<std::uint16_t>(key_and_version & 0xFFFF);
-        if (key == 0x00FF && count == 1) {
+        if (key == 0x00FF && count == expected) {
             found = i;
         }
     }

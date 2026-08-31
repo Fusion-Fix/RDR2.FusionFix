@@ -259,6 +259,8 @@ bool prepare() {
     return true;
 }
 
+std::size_t entry_count() { return g_items.size(); }
+
 const std::vector<unsigned char>& archive() { return g_archive; }
 
 void bind(std::uintptr_t module_base, std::uint32_t image) {
