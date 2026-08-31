@@ -3548,3 +3548,60 @@ of the object is not established anywhere we have looked.
 
 So the clean mount is still open. What we have works and stands on a path the
 game happens to probe for and not find.
+
+### Resource entries against non-resource ones: the gap is one field
+
+2026-08-31, `0044 ui_startup_textures` (22 entries, all resources) beside `0048`
+the widget archive (457 entries, none). Ten of each, and the columns separate
+cleanly.
+
+| | textures `0044` | widgets `0048` |
+|---|---|---|
+| byte 4 | `0x69` | `0x69` |
+| byte 5 | varies per entry | varies per entry |
+| byte 6 | `0x05`, every entry | `0x0B`, every entry |
+| **byte 7 bit 0** | **1**, every entry | **0**, every entry |
+| `+0x10` | `0x000A000200000890` and friends | 1278, 3926 -- plain sizes |
+
+**Byte 7 bit 0 is `IsResource`.** One across twenty-two texture entries, zero
+across four hundred and fifty-seven widget entries. That is the flag the accessor
+at `+0x358` reads ten times per entry, and it is the bit everything this project
+has written so far has left at zero.
+
+**Byte 6 is constant per archive and differs between them** -- `0x05` against
+`0x0B`. Constant within an archive of one file type and different between two,
+which is what a file-extension id looks like. Byte 4 is `0x69` in both, so the
+label "ext" this probe printed on it was wrong.
+
+**And `+0x10` is two different things.** For a widget it is a plain byte count.
+For a texture it is not a size at all:
+
+```
+entry 000   90 08 00 00 02 00 0A 00   ->  0x000A000200000890
+entry 002   30 08 00 00 02 10 02 00   ->  0x0002100200000830
+```
+
+Those are page flags -- counts of pages per size class, the shape RAGE resources
+have always had -- and they vary per file. So one field answers
+`GetInMemorySize` for ordinary files and `GetDatResourceInfo` for resources.
+
+### What that means for supplying a texture or a model
+
+The gap is not a format to implement. It is **one qword to compute**, plus a flag
+bit and an extension id:
+
+| what a resource entry needs | where it comes from |
+|---|---|
+| byte 7 bit 0 set | a constant |
+| byte 6, the extension id | a constant per file type, and this run gives two of them |
+| `+0x10`, the page flags | the file's own resource header |
+
+A `.ytd` copied out of the game already carries its page layout in its header, so
+the remaining work is reading that header and writing the qword the entry wants.
+That is an evening or two of decoding against pairs we can already produce -- an
+entry and its file -- not the weeks this looked like when the answer was "textures
+and models need resource support".
+
+**And it sizes the fork's gap too**, since it is the same one. That branch
+replaces whole archives by path and cannot inject an entry at all; we can inject
+entries and cannot yet describe a resource. Neither has this qword.
