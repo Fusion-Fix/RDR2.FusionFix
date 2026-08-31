@@ -3375,3 +3375,52 @@ Image `0x0047` is `update:/x64/data/ui/startup_data.rpf`. The widget archive is
 `0x0048`, which `archives.txt` has said all along and which `toc` confirmed by
 asking the object for its own id. Off by one, and it should be corrected before
 anything is built on it.
+
+### The parsed widget keeps binding paths as text, and nothing else
+
+2026-08-31, following the asset's own pointers instead of scanning around it. 47
+blocks, 845 KB, and the answer is in what was found against what was not.
+
+**Found**, at two distinct addresses -- `asset+2752` and `asset+3712`:
+
+```
+widget:   "timerMessageString" at 0x...709410 (asset +2752)
+widget:     around it: essageLow...d.....p.d...timerMessageString..d...
+widget:   "timerMessageString" at 0x...7097D0 (asset +3712)
+widget:     around it: fieldWrapper......p.d...timerMessageString..d...
+```
+
+`isTimerMessageLow` and `PAN_TextfieldWrapper` are in the surrounding bytes, and
+those are exactly the two bindings the XML gives `TXT_Message` plus the panel
+that wraps it. So this is the right structure, reached the right way.
+
+**Not found: `TXT_Message`.** The element's own name, which August found verbatim
+in memory, is not in the parsed asset. **Nor is `Message`.**
+
+That asymmetry is the finding. Binding paths survive parsing as text because they
+are resolved by name at runtime; element names and literal text do not, because
+nothing looks them up. The placeholder is not a string in the parsed widget, so
+"empty the string after parsing" -- the route entry 8 proposed and never
+took -- has nothing to empty.
+
+This is worth more than August's negative even though it says the same thing.
+That one searched two gigabytes under a filter that skipped anything over 8 MB or
+not `MEM_PRIVATE`; this one looked inside the asset itself, with a control that
+would have proved the window right, and the control is what came back missing.
+
+**Where that leaves the two routes.**
+
+The runtime route is not dead but it has changed shape. There is no text to
+clear, so the intervention would have to be the binding -- and its record is now
+located, at a known offset inside a parsed asset whose slot we can read. That
+means a write into a live structure during play, which is a different class of
+experiment from everything this project has done so far.
+
+The file route is unchanged and nearly complete: MetaDataStore slot 423,
+`(0x0048 << 16) | 0x027`, a mounted archive of our own, and one line in the table
+`rebind` ships. It needs a payload and nothing else.
+
+**One flaw in the probe, for whoever runs it next.** Eleven hits at two
+addresses: the candidate blocks overlap heavily, so the same string is reported
+once per block that contains it. Deduplicate by address before reading the counts
+as counts.
