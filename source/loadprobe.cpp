@@ -46,6 +46,17 @@ struct Record {
     std::uint64_t packed;
     bool read;
     std::uint8_t head[kHeadBytes];
+
+    // The same bytes once the original has run.
+    //
+    // Before the call the buffers hold zeros, a pointer in the 0x50xxxxxx space
+    // and a four-byte mark -- allocated and not filled with anything that looks
+    // like an asset. Whether the read happens inside this call is the last
+    // question of the whole line, and one comparison answers it: unchanged means
+    // the bytes arrive somewhere else and this is as late as every other point
+    // tried; different means they arrive here, and here is where a file goes.
+    bool read_after;
+    std::uint8_t after[kHeadBytes];
 };
 
 struct Captured {
@@ -81,7 +92,7 @@ bool peek(std::uintptr_t from, void* to, std::size_t count) {
 std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t request) {
     const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
     if (call < kRing) {
-        Captured& out = g_ring[g_written.fetch_add(1, std::memory_order_relaxed) % kRing];
+        Captured& out = g_ring[call % kRing];
         std::memset(&out, 0, sizeof(out));
         out.store = store;
         out.slot = static_cast<std::uint32_t>(slot);
@@ -113,7 +124,20 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
             }
         }
     }
-    return g_original(store, slot, request);
+
+    const std::uintptr_t result = g_original(store, slot, request);
+
+    if (call < kRing) {
+        Captured& out = g_ring[call % kRing];
+        for (std::uint32_t i = 0; i < out.records; ++i) {
+            Record& record = out.record[i];
+            if (record.second != 0) {
+                record.read_after = peek(record.second, record.after, sizeof(record.after));
+            }
+        }
+        g_written.fetch_add(1, std::memory_order_relaxed);
+    }
+    return result;
 }
 
 std::string printable(const std::uint8_t* bytes, std::size_t count) {
@@ -145,14 +169,24 @@ DWORD WINAPI drain(LPVOID) {
                 const Record& r = c.record[i];
                 logger::info("load:   [{}] flags 0x{:016X}  buffer 0x{:016X}  size 0x{:X}", i,
                              r.first, r.second, r.packed);
-                if (r.read) {
+                const auto row = [](const std::uint8_t* bytes) {
                     std::string hex;
                     for (std::size_t b = 0; b < 16; ++b) {
                         char pair[4]{};
-                        std::snprintf(pair, sizeof(pair), "%02X ", r.head[b]);
+                        std::snprintf(pair, sizeof(pair), "%02X ", bytes[b]);
                         hex += pair;
                     }
-                    logger::info("load:       {} {}", hex, printable(r.head, kHeadBytes));
+                    return hex;
+                };
+                if (r.read) {
+                    logger::info("load:     before {} {}", row(r.head),
+                                 printable(r.head, kHeadBytes));
+                }
+                if (r.read_after) {
+                    const bool same = std::memcmp(r.head, r.after, kHeadBytes) == 0;
+                    logger::info("load:     after  {} {}{}", row(r.after),
+                                 printable(r.after, kHeadBytes),
+                                 same ? "   <- unchanged" : "   <- CHANGED");
                 }
             }
         }
