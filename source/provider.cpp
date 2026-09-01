@@ -48,6 +48,18 @@ constexpr Store kStores[] = {
     // been using for months, arrived at independently. That is the calibration.
     {"txd", 0x5A9DC50},
     {"frag", 0x5A8ABE0},
+
+    // The rest of what the same recipe finds, 2026-09-01. Twenty-five names in
+    // the image end in "Store" and eleven of them reach a constructor this way;
+    // three of those eleven are ClipStore, ClothStore and ExprDictStore at the
+    // addresses this project already had, which is now a three-way calibration
+    // rather than a two-way one.
+    {"anim", 0x5A9B6D0},
+    {"maptypes", 0x5A8ACF0},
+    {"networkdef", 0x5A8A8E0},
+    {"posematcher", 0x5A9D910},
+    {"scaleform", 0x5B28DA0},
+    {"script", 0x4A5CC50},
 };
 
 // Does this look like a store at all?

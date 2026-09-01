@@ -4046,3 +4046,51 @@ measurement is that the buffer holds a resource with virtual pointers before the
 call and a relocated one after. That the game would relocate *any* correctly laid
 out resource put there is reasoning from how a fixup works, not something this
 run showed.
+
+### Writing into the buffer is allowed, and there are eleven store addresses
+
+2026-09-01. Three requests harvested, all three written straight back with their
+own bytes, no crash:
+
+```
+load: harvested 589824 bytes to ...\harvest\280028_589824.bin
+load:   writing the same bytes back succeeded
+load: harvested 851968 bytes to ...\harvest\279932_851968.bin
+load:   writing the same bytes back succeeded
+load: harvested 524288 bytes to ...\harvest\279986_524288.bin
+load:   writing the same bytes back succeeded
+```
+
+**The write path is proved and no payload was involved in proving it**, which is
+the separation every failure the night before was missing. From here only content
+can be wrong.
+
+And three real resources are on disk, taken out of the buffer before relocation:
+61 to 66 per cent non-zero, all three with the same shape -- a null vtable, a
+virtual pointer in the `0x50000000` space, and `30 44 52 50 79` at `+0x10`. Files
+with a correct page layout that this project could not have constructed, and did
+not have to.
+
+### Eleven store addresses from the same recipe
+
+Twenty-five names in the image end in `Store`, and eleven reach a constructor by
+the route calibrated in August:
+
+```
+AnimStore        0x5A9B6D0      MapTypesStore     0x5A8ACF0
+ClipStore        0x5A9B830      NetworkDefStore   0x5A8A8E0
+ClothStore       0x5A8A810      PoseMatcherStore  0x5A9D910
+ExprDictStore    0x5AD9CF0      ScaleformStore    0x5B28DA0
+FragmentStore    0x5A8ABE0      ScriptStore       0x4A5CC50
+TxdStore         0x5A9DC50
+```
+
+Three of them -- ClipStore, ClothStore, ExprDictStore -- come out at the
+addresses this project already used, so the calibration is now three-way. The
+other six are new, and they are exactly the "stores we do not know" that made the
+first texture attempt fail.
+
+**The store these harvests came from is not among them.** `module + 0x5A89F40`
+uses a different constructor shape, like MetaDataStore and DrawableStore do. It
+did not need to be named: the substitution is keyed on the streaming index, which
+is in the arguments, and that is what the game is actually asking for.

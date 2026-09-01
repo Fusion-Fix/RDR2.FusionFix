@@ -104,6 +104,32 @@ struct Harvest {
 Harvest g_harvest[kHarvest]{};
 std::atomic<std::size_t> g_harvested{0};
 
+// Step three: give one back, changed.
+//
+// Keyed on the streaming index rather than on a name, because the index is in
+// the arguments and a name would need the store identified -- and the store these
+// come from, `module + 0x5A89F40`, is not one the name recipe reaches. It is also
+// the honest key: it is what the game is actually asking for.
+//
+// A file in `inject\` named the way `harvest\` names them -- `<index>_<size>.bin`
+// -- is written into the buffer in place of what is there, and only when both the
+// index and the size match. A size mismatch means a different page layout, which
+// is the one thing that cannot be fixed up afterwards, so it is refused rather
+// than truncated.
+struct Injection {
+    std::uint32_t index;
+    std::size_t size;
+    std::uint8_t* bytes;
+    bool used;
+};
+
+constexpr std::size_t kMaxInjections = 8;
+Injection g_inject[kMaxInjections]{};
+std::atomic<std::size_t> g_injections{0};
+
+// The ring only holds the first kRing calls; anything later has no record.
+bool c_records_one(unsigned long long call);
+
 bool poke(std::uintptr_t to, const void* from, std::size_t count) {
     __try {
         std::memcpy(reinterpret_cast<void*>(to), from, count);
@@ -180,6 +206,22 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
         }
     }
 
+    // And the substitution, in the same window: after the raw bytes are there,
+    // before the fixup turns the pointers real.
+    if (c_records_one(call)) {
+        const Captured& c = g_ring[call % kRing];
+        const std::uint32_t index = c.base_read ? c.base_index + c.slot : 0;
+        const std::size_t size = static_cast<std::size_t>(c.record[0].packed);
+        for (std::size_t i = 0; i < g_injections.load(std::memory_order_relaxed); ++i) {
+            Injection& in = g_inject[i];
+            if (in.index != index || in.size != size || in.bytes == nullptr) {
+                continue;
+            }
+            in.used = poke(c.record[0].second, in.bytes, in.size);
+            break;
+        }
+    }
+
     const std::uintptr_t result = g_original(store, slot, request);
 
     if (call < kRing) {
@@ -193,6 +235,59 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
         g_written.fetch_add(1, std::memory_order_relaxed);
     }
     return result;
+}
+
+bool c_records_one(unsigned long long call) {
+    return call < kRing && g_ring[call % kRing].records == 1 &&
+           g_ring[call % kRing].record[0].second != 0 && g_ring[call % kRing].record[0].packed != 0;
+}
+
+// Loads `inject\` once, on our own thread.
+void load_injections() {
+    std::filesystem::path where = logger::path();
+    if (where.empty()) {
+        return;
+    }
+    where.remove_filename();
+    where /= L"inject";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(where, ec)) {
+        return;
+    }
+
+    for (const auto& entry : std::filesystem::directory_iterator(where, ec)) {
+        if (ec || !entry.is_regular_file(ec) || g_injections >= kMaxInjections) {
+            break;
+        }
+        unsigned index = 0;
+        unsigned long long size = 0;
+        if (std::sscanf(entry.path().filename().string().c_str(), "%u_%llu.bin", &index, &size) !=
+            2) {
+            logger::info("load: {} is not named <index>_<size>.bin -- ignored",
+                         entry.path().filename().string());
+            continue;
+        }
+        const auto actual = static_cast<unsigned long long>(entry.file_size(ec));
+        if (ec || actual != size) {
+            logger::info("load: {} is {} bytes but its name says {} -- ignored",
+                         entry.path().filename().string(), actual, size);
+            continue;
+        }
+
+        auto* bytes = static_cast<std::uint8_t*>(
+            VirtualAlloc(nullptr, static_cast<SIZE_T>(size), MEM_COMMIT | MEM_RESERVE,
+                         PAGE_READWRITE));
+        std::ifstream in(entry.path(), std::ios::binary);
+        if (bytes == nullptr || !in ||
+            !in.read(reinterpret_cast<char*>(bytes), static_cast<std::streamsize>(size))) {
+            logger::info("load: {} could not be read", entry.path().string());
+            continue;
+        }
+        const std::size_t at = g_injections.fetch_add(1, std::memory_order_relaxed);
+        g_inject[at] = {index, static_cast<std::size_t>(size), bytes, false};
+        logger::info("load: will substitute streaming index {} with {} bytes from {}", index, size,
+                     entry.path().filename().string());
+    }
 }
 
 std::string printable(const std::uint8_t* bytes, std::size_t count) {
@@ -308,6 +403,7 @@ void init(std::uintptr_t module_base) {
     logger::info("load: watching the store load at +0x{:X} -- {} request(s) will be printed", kLoad,
                  kRing);
     logger::info("load:   and the first {} single-page ones are harvested and written back", kHarvest);
+    load_injections();
 
     if (HANDLE handle = CreateThread(nullptr, 0, drain, nullptr, 0, nullptr)) {
         CloseHandle(handle);
