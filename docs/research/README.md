@@ -4005,3 +4005,44 @@ the head never printed. The buffer is the second field. Fixed, and the next run
 says whether those buffers arrive empty -- in which case a file can be poured
 into them -- or already full, in which case this is as late as everything else
 and the line ends here.
+
+### Changed -- but by relocation, and that is the good answer
+
+2026-09-01. Twenty-five of twenty-six buffers differ across the call, and what
+differs settles the line:
+
+```
+before  00 00 00 00 00 00 00 00   80 EB 08 50 00 00 00 00
+after   28 98 98 F5 F7 7F 00 00   80 EB CC F3 B8 01 00 00
+```
+
+The first eight bytes were zero and are now a pointer into the module: a vtable.
+The next eight went from `0x5008EB80` to `0x1B8F3CCEB80` -- **and the low bytes
+`80 EB` are unchanged**. That is not data arriving, it is a virtual address in
+the `0x50000000` resource space being relocated into a real one. The bytes from
+`+0x10` on are identical before and after.
+
+So this call is the fixup, and the raw resource is already in the buffer when it
+starts. The same conclusion `assetload` reached in August from the other end --
+prepared resource pages, nothing left to supply -- except this time it is not a
+dead end, because everything a substitution needs is in the arguments:
+
+| | where |
+|---|---|
+| which asset | `*(int *)(store + 8) + slot`, in the arguments |
+| where the raw bytes live | record `+0x08`, page-aligned |
+| how many bytes | record `+0x10`, `0x90000` and the like |
+| when they are raw | immediately before this call, unrelocated |
+
+**A substitution is therefore: overwrite the buffer before the original runs, and
+let the game relocate our data with its own code.** Nothing has to be guessed --
+no compressor id, no key, no extension id, no page-flag qword in an entry. Bytes,
+at a known address, of a known size.
+
+Which is presumably why LML hooks this function.
+
+**Stated as inference, because it is:** that overwriting the buffer works. The
+measurement is that the buffer holds a resource with virtual pointers before the
+call and a relocated one after. That the game would relocate *any* correctly laid
+out resource put there is reasoning from how a fixup works, not something this
+run showed.
