@@ -7,6 +7,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "log.h"
@@ -77,6 +79,40 @@ std::atomic<unsigned long long> g_written{0};
 std::atomic<unsigned long long> g_read{0};
 std::atomic<unsigned long long> g_calls{0};
 
+// Three of them, and they are allocated once at startup.
+//
+// Two steps in one mechanism. **Copy** the buffer before the original runs --
+// that is the raw, unrelocated resource, which is a correctly laid out file we
+// could never have built ourselves and can now simply harvest. **Write the same
+// bytes straight back** before calling on, which changes nothing and therefore
+// tests only one thing: whether writing here is allowed at all.
+//
+// If that crashes, the write path is the fault and no payload was involved. If it
+// does not, writing is safe and only content can be wrong from here on -- which
+// is the separation every failure tonight lacked.
+constexpr std::size_t kHarvest = 3;
+constexpr std::size_t kHarvestMax = 2 * 1024 * 1024;
+
+struct Harvest {
+    std::uint8_t* bytes;
+    std::size_t size;
+    std::uint32_t index;
+    bool written_back;
+    std::atomic<bool> ready;
+};
+
+Harvest g_harvest[kHarvest]{};
+std::atomic<std::size_t> g_harvested{0};
+
+bool poke(std::uintptr_t to, const void* from, std::size_t count) {
+    __try {
+        std::memcpy(reinterpret_cast<void*>(to), from, count);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool peek(std::uintptr_t from, void* to, std::size_t count) {
     __try {
         std::memcpy(to, reinterpret_cast<const void*>(from), count);
@@ -125,6 +161,25 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
         }
     }
 
+    // Harvest and write back, before the fixup turns the pointers real.
+    if (call < kRing) {
+        const Captured& c = g_ring[call % kRing];
+        if (c.records == 1 && c.record[0].second != 0 && c.record[0].packed != 0 &&
+            c.record[0].packed <= kHarvestMax) {
+            const std::size_t at = g_harvested.fetch_add(1, std::memory_order_relaxed);
+            if (at < kHarvest && g_harvest[at].bytes != nullptr) {
+                Harvest& h = g_harvest[at];
+                const std::size_t size = static_cast<std::size_t>(c.record[0].packed);
+                if (peek(c.record[0].second, h.bytes, size)) {
+                    h.size = size;
+                    h.index = c.base_read ? c.base_index + c.slot : 0;
+                    h.written_back = poke(c.record[0].second, h.bytes, size);
+                    h.ready.store(true, std::memory_order_release);
+                }
+            }
+        }
+    }
+
     const std::uintptr_t result = g_original(store, slot, request);
 
     if (call < kRing) {
@@ -148,9 +203,40 @@ std::string printable(const std::uint8_t* bytes, std::size_t count) {
     return out;
 }
 
+// Writing the harvest out, from our own thread rather than the game's.
+void save(Harvest& h) {
+    std::filesystem::path where = logger::path();
+    if (where.empty()) {
+        return;
+    }
+    where.remove_filename();
+    where /= L"harvest";
+    std::error_code ec;
+    std::filesystem::create_directories(where, ec);
+
+    char name[64]{};
+    std::snprintf(name, sizeof(name), "%u_%zu.bin", h.index, h.size);
+    where /= name;
+
+    std::ofstream out(where, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        logger::info("load: {} could not be written", where.string());
+        return;
+    }
+    out.write(reinterpret_cast<const char*>(h.bytes), static_cast<std::streamsize>(h.size));
+    logger::info("load: harvested {} bytes to {}", h.size, where.string());
+    logger::info("load:   writing the same bytes back {}",
+                 h.written_back ? "succeeded" : "FAILED -- the buffer is not writable");
+}
+
 DWORD WINAPI drain(LPVOID) {
     for (;;) {
         Sleep(2000);
+        for (Harvest& h : g_harvest) {
+            if (h.ready.exchange(false, std::memory_order_acquire)) {
+                save(h);
+            }
+        }
         const unsigned long long written = g_written.load(std::memory_order_relaxed);
         while (g_read.load(std::memory_order_relaxed) < written) {
             const unsigned long long at = g_read.fetch_add(1, std::memory_order_relaxed);
@@ -214,8 +300,14 @@ void init(std::uintptr_t module_base) {
         logger::info("load: hooking +0x{:X} failed", kLoad);
         return;
     }
+    for (Harvest& h : g_harvest) {
+        h.bytes = static_cast<std::uint8_t*>(
+            VirtualAlloc(nullptr, kHarvestMax, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    }
+
     logger::info("load: watching the store load at +0x{:X} -- {} request(s) will be printed", kLoad,
                  kRing);
+    logger::info("load:   and the first {} single-page ones are harvested and written back", kHarvest);
 
     if (HANDLE handle = CreateThread(nullptr, 0, drain, nullptr, 0, nullptr)) {
         CloseHandle(handle);
