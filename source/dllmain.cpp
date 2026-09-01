@@ -39,6 +39,7 @@
 #include "heappool.h"
 #include "hunt.h"
 #include "instance.h"
+#include "loadprobe.h"
 #include "log.h"
 #include "mem.h"
 #include "overlay.h"
@@ -609,6 +610,7 @@ DWORD WINAPI worker(LPVOID) {
         toc::init(module.base);
         packprobe::init(module.base);
         fileprobe::init(module.base);
+        loadprobe::init(module.base);
         widgetprobe::init(module.base);
 
         detours::init(module.base);

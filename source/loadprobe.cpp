@@ -1,0 +1,185 @@
+#include "loadprobe.h"
+
+#include <windows.h>
+
+#include <MinHook.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "log.h"
+#include "mem.h"
+
+namespace loadprobe {
+namespace {
+
+constexpr const char* kKnownVersion = "1.0.1491.50";
+
+// The store load method LML hooks. One class's virtual: it has exactly two
+// references in the image, one in .pdata and one inside .rdata, which is a vtable
+// slot.
+constexpr std::uintptr_t kLoad = 0x2BAB690;
+
+// From the decompilation of the descriptor constructor:
+//
+//     count = request[0] + request[1]
+//     record i at request + 0x10 + i * 0x18
+//         +0x00  a pointer
+//         +0x08  a pointer
+//         +0x10  a 56-bit field
+constexpr std::size_t kRecords = 0x10;
+constexpr std::size_t kRecordStride = 0x18;
+constexpr std::size_t kMaxRecords = 12;
+constexpr std::size_t kHeadBytes = 32;
+
+// Everything full width. A byte-sized argument declared as `int` truncated a
+// register and crashed the game once in this project already.
+using LoadFn = std::uintptr_t (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t);
+LoadFn g_original = nullptr;
+std::uintptr_t g_module_base = 0;
+
+struct Record {
+    std::uintptr_t first;
+    std::uintptr_t second;
+    std::uint64_t packed;
+    bool read;
+    std::uint8_t head[kHeadBytes];
+};
+
+struct Captured {
+    std::uintptr_t store;
+    std::uint32_t slot;
+    std::uint32_t base_index;
+    bool base_read;
+    std::uint8_t counters[2];
+    std::uint32_t records;
+    Record record[kMaxRecords];
+};
+
+// A handful, in full. One is enough to read the layout; a few guard against
+// reading a single odd one as the rule.
+constexpr std::size_t kRing = 24;
+Captured g_ring[kRing]{};
+std::atomic<unsigned long long> g_written{0};
+std::atomic<unsigned long long> g_read{0};
+std::atomic<unsigned long long> g_calls{0};
+
+bool peek(std::uintptr_t from, void* to, std::size_t count) {
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), count);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Copies and returns. Nothing here writes to the log, allocates, or takes a
+// lock: deviceprobe established what file I/O on the game's own thread inside a
+// function it calls constantly amounts to, and it is not a diagnostic.
+std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t request) {
+    const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
+    if (call < kRing) {
+        Captured& out = g_ring[g_written.fetch_add(1, std::memory_order_relaxed) % kRing];
+        std::memset(&out, 0, sizeof(out));
+        out.store = store;
+        out.slot = static_cast<std::uint32_t>(slot);
+        out.base_read = peek(store + 8, &out.base_index, sizeof(out.base_index));
+
+        std::uintptr_t list = 0;
+        if (peek(request, &list, sizeof(list)) && list != 0 &&
+            peek(list, out.counters, sizeof(out.counters))) {
+            const std::uint32_t total =
+                static_cast<std::uint32_t>(out.counters[0]) + out.counters[1];
+            out.records = total < kMaxRecords ? total : kMaxRecords;
+            for (std::uint32_t i = 0; i < out.records; ++i) {
+                const std::uintptr_t at = list + kRecords + i * kRecordStride;
+                Record& record = out.record[i];
+                peek(at + 0x00, &record.first, sizeof(record.first));
+                peek(at + 0x08, &record.second, sizeof(record.second));
+                peek(at + 0x10, &record.packed, sizeof(record.packed));
+                record.packed &= 0x00FFFFFFFFFFFFFFull;
+                if (record.first != 0) {
+                    record.read = peek(record.first, record.head, sizeof(record.head));
+                }
+            }
+        }
+    }
+    return g_original(store, slot, request);
+}
+
+std::string printable(const std::uint8_t* bytes, std::size_t count) {
+    std::string out;
+    for (std::size_t i = 0; i < count; ++i) {
+        out += (bytes[i] >= 0x20 && bytes[i] < 0x7F) ? static_cast<char>(bytes[i]) : '.';
+    }
+    return out;
+}
+
+DWORD WINAPI drain(LPVOID) {
+    for (;;) {
+        Sleep(2000);
+        const unsigned long long written = g_written.load(std::memory_order_relaxed);
+        while (g_read.load(std::memory_order_relaxed) < written) {
+            const unsigned long long at = g_read.fetch_add(1, std::memory_order_relaxed);
+            if (at >= kRing) {
+                return 0;
+            }
+            const Captured& c = g_ring[at % kRing];
+
+            logger::info("");
+            logger::info("load: store 0x{:016X}  slot {}  base {}  -> streaming index {}", c.store,
+                         c.slot, c.base_read ? static_cast<int>(c.base_index) : -1,
+                         c.base_read ? static_cast<int>(c.base_index + c.slot) : -1);
+            logger::info("load:   {} + {} = {} page(s)", c.counters[0], c.counters[1],
+                         static_cast<unsigned>(c.counters[0]) + c.counters[1]);
+            for (std::uint32_t i = 0; i < c.records; ++i) {
+                const Record& r = c.record[i];
+                logger::info("load:   [{}] 0x{:016X}  0x{:016X}  packed 0x{:014X}", i, r.first,
+                             r.second, r.packed);
+                if (r.read) {
+                    std::string hex;
+                    for (std::size_t b = 0; b < 16; ++b) {
+                        char pair[4]{};
+                        std::snprintf(pair, sizeof(pair), "%02X ", r.head[b]);
+                        hex += pair;
+                    }
+                    logger::info("load:       {} {}", hex, printable(r.head, kHeadBytes));
+                }
+            }
+        }
+    }
+}
+
+}  // namespace
+
+void init(std::uintptr_t module_base) {
+#ifndef RDR2FF_PROBES
+    (void)module_base;
+#else
+    const std::string version = mem::main_module_version();
+    if (version != kKnownVersion) {
+        logger::info("load: RDR2.exe is {} and +0x{:X} is only known for {}",
+                     version.empty() ? "<unknown>" : version, kLoad, kKnownVersion);
+        return;
+    }
+
+    g_module_base = module_base;
+    auto* target = reinterpret_cast<void*>(module_base + kLoad);
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&detour),
+                      reinterpret_cast<void**>(&g_original)) != MH_OK ||
+        MH_EnableHook(target) != MH_OK) {
+        logger::info("load: hooking +0x{:X} failed", kLoad);
+        return;
+    }
+    logger::info("load: watching the store load at +0x{:X} -- {} request(s) will be printed", kLoad,
+                 kRing);
+
+    if (HANDLE handle = CreateThread(nullptr, 0, drain, nullptr, 0, nullptr)) {
+        CloseHandle(handle);
+    }
+#endif
+}
+
+}  // namespace loadprobe
