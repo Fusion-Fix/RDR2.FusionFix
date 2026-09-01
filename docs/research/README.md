@@ -3968,3 +3968,40 @@ methods -- `assetload` already hooks ClipStore's at `+0x2BAB380` -- and print th
 request. Two counters, the record array, and the sizes behind those pointers.
 That says whether a file of ours can be poured into them, and it says it in
 numbers.
+
+### The load request, measured
+
+2026-09-01. The hook on `+0x2BAB690` printed what the evening had only reasoned
+about:
+
+```
+load: store 0x00007FF7F7DF9F40  slot 1997  base 278031  -> streaming index 280028
+load:   1 + 0 = 1 page(s)
+load:   [0] 0x0000000050000000  0x0000026FFB5C0000  packed 0x00000000090000
+
+load: store 0x00007FF7F7DF9F40  slot 1901  base 278031  -> streaming index 279932
+load:   1 + 0 = 1 page(s)
+load:   [0] 0x0000000050000000  0x0000026FFB6C0000  packed 0x0000000000D0000
+```
+
+The store is `module + 0x5A89F40`, which is the one the August notes named for
+this method. The rest reads straight off:
+
+| field | value | what it is |
+|---|---|---|
+| counters | `1 + 0` | one page, and the two counts really are two kinds |
+| record `+0x00` | `0x0000000050000000` | not an address -- a flag or size class, identical in both |
+| record `+0x08` | `0x0000026FFB5C0000` | page-aligned heap: **the buffer** |
+| record `+0x10` | `0x90000`, `0xD0000` | 576 KB and 832 KB: **the size** |
+
+So a load request is a small list of allocated buffers with their sizes, and the
+streaming index is right there beside them. Everything a substitution needs to
+identify the asset is in the arguments, and everything it needs to place bytes is
+in the record.
+
+**The one question left went unanswered by my own mistake.** The probe dumped
+bytes from the record's first field, which is `0x50000000` and not readable, so
+the head never printed. The buffer is the second field. Fixed, and the next run
+says whether those buffers arrive empty -- in which case a file can be poured
+into them -- or already full, in which case this is as late as everything else
+and the line ends here.

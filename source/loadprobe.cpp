@@ -100,8 +100,15 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
                 peek(at + 0x08, &record.second, sizeof(record.second));
                 peek(at + 0x10, &record.packed, sizeof(record.packed));
                 record.packed &= 0x00FFFFFFFFFFFFFFull;
-                if (record.first != 0) {
-                    record.read = peek(record.first, record.head, sizeof(record.head));
+                // The buffer is the second field, not the first.
+                //
+                // The first run printed 0x0000000050000000 there -- a flag or a
+                // size class, not an address -- so the head never got read and
+                // the one question this probe exists for went unanswered. The
+                // second field is page-aligned heap and the 56-bit field is a
+                // size: 0x90000 for the first request, 0xD0000 for the next.
+                if (record.second != 0) {
+                    record.read = peek(record.second, record.head, sizeof(record.head));
                 }
             }
         }
@@ -136,8 +143,8 @@ DWORD WINAPI drain(LPVOID) {
                          static_cast<unsigned>(c.counters[0]) + c.counters[1]);
             for (std::uint32_t i = 0; i < c.records; ++i) {
                 const Record& r = c.record[i];
-                logger::info("load:   [{}] 0x{:016X}  0x{:016X}  packed 0x{:014X}", i, r.first,
-                             r.second, r.packed);
+                logger::info("load:   [{}] flags 0x{:016X}  buffer 0x{:016X}  size 0x{:X}", i,
+                             r.first, r.second, r.packed);
                 if (r.read) {
                     std::string hex;
                     for (std::size_t b = 0; b < 16; ++b) {
