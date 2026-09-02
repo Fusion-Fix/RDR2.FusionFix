@@ -4128,3 +4128,34 @@ waits for `assetstore::populated` first. This one does now.
 
 Both faults were mine and both were introduced in the same sitting, which is what
 happens when a probe is extended three times without a run in between.
+
+### The vtable hook composes, confirmed in the same log that proves the diagnosis
+
+2026-09-02, LML installed, no crash. And the log carries the evidence for why the
+previous one died:
+
+```
+10:14:08  vfs.asi  ->  +0x25F6314  +0x25F64A4                          (2)
+10:15:08  vfs.asi  ->  +0x25F6314  +0x25F64A4  +0x2BAB690  +0x2BAB784  (4)
+```
+
+**LML takes `+0x2BAB690` a minute in, not at load.** So the previous run had our
+MinHook patch on it first and LML's second, which copied our jump into its
+trampoline. Taking the vtable entry instead leaves the function to LML and the
+two nest cleanly.
+
+### And the measurement still did not happen, for a third timing reason
+
+```
+load: "0xA5804433" is in none of the stores
+```
+
+at twenty-four seconds, immediately after `assetstore::populated` first returned
+true. That function asks ClipStore, and TxdStore fills later -- the same hash
+resolved without trouble at forty-five seconds two days earlier, through
+`provider::bind`.
+
+So a single attempt turned a timing difference into a wrong answer, which is the
+third time in two days that asking once at the wrong moment has produced
+something that looked like a result. Names now stay pending and are asked for
+again every two seconds until a store knows them.

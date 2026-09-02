@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "assetstore.h"
 #include "log.h"
@@ -317,6 +318,37 @@ bool c_records_one(unsigned long long call) {
 // index, which is also the file name the harvest will get -- so the round trip
 // from "I want to change this animation" to "this is the file" is one line each
 // way.
+// Names still waiting for a store to know them.
+std::vector<std::string> g_pending;
+
+// Asks again for the ones that are not resolved yet.
+//
+// Once was not enough. `assetstore::populated` only asks ClipStore, and the run
+// of 2026-09-02 looked up a texture twenty-four seconds in and got "in none of
+// the stores" -- TxdStore fills later than that, and the same hash had resolved
+// perfectly well at forty-five seconds two days earlier. A single attempt turned
+// a timing difference into a wrong answer.
+void resolve_pending(std::uintptr_t module_base) {
+    for (auto it = g_pending.begin(); it != g_pending.end() && g_targets < kMaxTargets;) {
+        std::uint32_t index = 0;
+        const char* store = nullptr;
+        if (std::uint32_t hash = 0; provider::parse_hash_name(it->c_str(), &hash)) {
+            store = provider::locate_hash(module_base, hash, &index);
+        } else {
+            store = provider::locate(module_base, it->c_str(), &index);
+        }
+        if (store == nullptr) {
+            ++it;
+            continue;
+        }
+        g_target[g_targets.fetch_add(1, std::memory_order_relaxed)] = index;
+        logger::info("load: \"{}\" is {} streaming index {} -- its harvest will be named", *it,
+                     store, index);
+        logger::info("load:   {}_<size>.bin", index);
+        it = g_pending.erase(it);
+    }
+}
+
 void load_targets(std::uintptr_t module_base) {
     std::filesystem::path where;
     for (const std::filesystem::path& root : provider::folders()) {
@@ -346,22 +378,11 @@ void load_targets(std::uintptr_t module_base) {
         // A name that is already a hash is taken as one, exactly as the update
         // folder does it -- files a mod tool could not name are written
         // `0xA5804433`, and hashing that would hash the hash.
-        std::uint32_t index = 0;
-        const char* store = nullptr;
-        if (std::uint32_t hash = 0; provider::parse_hash_name(line.c_str(), &hash)) {
-            store = provider::locate_hash(module_base, hash, &index);
-        } else {
-            store = provider::locate(module_base, line.c_str(), &index);
-        }
-        if (store == nullptr) {
-            logger::info("load: \"{}\" is in none of the stores", line);
-            continue;
-        }
-        g_target[g_targets.fetch_add(1, std::memory_order_relaxed)] = index;
-        logger::info("load: \"{}\" is {} streaming index {} -- its harvest will be named", line,
-                     store, index);
-        logger::info("load:   {}_<size>.bin", index);
+        g_pending.push_back(line);
     }
+    logger::info("load: {} name(s) from {}, resolving until the stores know them",
+                 g_pending.size(), where.string());
+    resolve_pending(module_base);
 }
 
 // Loads `inject\` once, on our own thread.
@@ -469,6 +490,10 @@ DWORD WINAPI drain(LPVOID parameter) {
     unsigned ticks = 0;
     for (;;) {
         Sleep(2000);
+
+        if (!g_pending.empty()) {
+            resolve_pending(module_base);
+        }
 
         // Every ten seconds, so a silent run still says how much went past.
         if (++ticks % 5 == 0) {
