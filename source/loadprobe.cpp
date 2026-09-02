@@ -11,6 +11,7 @@
 #include <fstream>
 #include <string>
 
+#include "assetstore.h"
 #include "log.h"
 #include "mem.h"
 #include "provider.h"
@@ -20,10 +21,21 @@ namespace {
 
 constexpr const char* kKnownVersion = "1.0.1491.50";
 
-// The store load method LML hooks. One class's virtual: it has exactly two
-// references in the image, one in .pdata and one inside .rdata, which is a vtable
-// slot.
-constexpr std::uintptr_t kLoad = 0x2BAB690;
+// The store load method LML hooks -- and that is why this does not hook it.
+//
+// Both used MinHook on the same function, which is the one thing two hooking
+// libraries cannot share: the second to install copies the already-patched
+// prologue into its trampoline, so "call the original" jumps back into the first
+// detour and the stack runs out. The loading screen died on the first run with
+// both present, and it was not the store addresses or the ordering, it was this.
+//
+// So the entry is taken in the vtable instead of in the function. The two
+// compose: our pointer is what the dispatch reads, we call what was there, and
+// what was there is whatever LML patched. We end up outermost, which is also the
+// right place for the measurement -- the request can be read before LML sees it
+// and again afterwards, and the difference is the answer.
+constexpr std::uintptr_t kLoad = 0x2BAB690;         // for logging only
+constexpr std::uintptr_t kLoadVtableEntry = 0x366F818;
 
 // From the decompilation of the descriptor constructor:
 //
@@ -434,7 +446,25 @@ void save(Harvest& h) {
                  h.written_back ? "succeeded" : "FAILED -- the buffer is not writable");
 }
 
-DWORD WINAPI drain(LPVOID) {
+DWORD WINAPI drain(LPVOID parameter) {
+    // Resolving a name needs the stores, and at init there are none.
+    //
+    // load_targets used to run from init, where it asked eleven store addresses
+    // -- six of them derived and never once confirmed in the game -- for a hash,
+    // before any of them were initialised. That crashed the loading screen, and
+    // even without the crash it could not have worked: an uninitialised store
+    // has nothing to find.
+    //
+    // Every other probe here waits for assetstore::populated. This one does now
+    // too, which is both the fix and what should have been written the first
+    // time.
+    const auto module_base = reinterpret_cast<std::uintptr_t>(parameter);
+    while (!assetstore::populated(module_base)) {
+        Sleep(2000);
+    }
+    load_targets(module_base);
+    load_injections();
+
     unsigned long long reported = 0;
     unsigned ticks = 0;
     for (;;) {
@@ -510,11 +540,34 @@ void init(std::uintptr_t module_base) {
     }
 
     g_module_base = module_base;
-    auto* target = reinterpret_cast<void*>(module_base + kLoad);
-    if (MH_CreateHook(target, reinterpret_cast<void*>(&detour),
-                      reinterpret_cast<void**>(&g_original)) != MH_OK ||
-        MH_EnableHook(target) != MH_OK) {
-        logger::info("load: hooking +0x{:X} failed", kLoad);
+
+    // Swap the pointer, keeping whatever was there to call on.
+    const std::uintptr_t entry = module_base + kLoadVtableEntry;
+    std::uintptr_t was = 0;
+    if (!peek(entry, &was, sizeof(was)) || was == 0) {
+        logger::info("load: the vtable entry at +0x{:X} could not be read", kLoadVtableEntry);
+        return;
+    }
+    if (was != module_base + kLoad) {
+        logger::info("load: +0x{:X} holds +0x{:X}, expected +0x{:X} -- somebody else is already",
+                     kLoadVtableEntry, was - module_base, kLoad);
+        logger::info("load:   there, or these offsets are not for this build. Not touching it.");
+        return;
+    }
+    g_original = reinterpret_cast<LoadFn>(was);
+
+    DWORD previous = 0;
+    const auto ours = reinterpret_cast<std::uintptr_t>(&detour);
+    if (VirtualProtect(reinterpret_cast<LPVOID>(entry), sizeof(ours), PAGE_READWRITE, &previous) ==
+        0) {
+        logger::info("load: the vtable page could not be made writable");
+        return;
+    }
+    const bool wrote = poke(entry, &ours, sizeof(ours));
+    DWORD restored = 0;
+    VirtualProtect(reinterpret_cast<LPVOID>(entry), sizeof(ours), previous, &restored);
+    if (!wrote) {
+        logger::info("load: the vtable entry could not be written");
         return;
     }
     for (Harvest& h : g_harvest) {
@@ -522,13 +575,12 @@ void init(std::uintptr_t module_base) {
             VirtualAlloc(nullptr, kHarvestMax, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     }
 
-    logger::info("load: watching the store load at +0x{:X} -- {} request(s) will be printed", kLoad,
-                 kRing);
+    logger::info("load: watching the store load at +0x{:X} through its vtable entry +0x{:X}",
+                 kLoad, kLoadVtableEntry);
+    logger::info("load:   {} request(s) will be printed", kRing);
     logger::info("load:   and the first {} single-page ones are harvested and written back", kHarvest);
-    load_targets(module_base);
-    load_injections();
-
-    if (HANDLE handle = CreateThread(nullptr, 0, drain, nullptr, 0, nullptr)) {
+    if (HANDLE handle = CreateThread(nullptr, 0, drain,
+                                     reinterpret_cast<LPVOID>(module_base), 0, nullptr)) {
         CloseHandle(handle);
     }
 #endif

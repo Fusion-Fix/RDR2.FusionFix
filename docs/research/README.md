@@ -4094,3 +4094,37 @@ first texture attempt fail.
 uses a different constructor shape, like MetaDataStore and DrawableStore do. It
 did not need to be named: the substitution is keyed on the streaming index, which
 is in the arguments, and that is what the game is actually asking for.
+
+### Two MinHooks on one function is the one thing that cannot be shared
+
+2026-09-02. The first run with LML installed *and* `loadprobe` watching the store
+load died at the start of the loading screen. It was not the derived store
+addresses and not the ordering: **LML hooks `+0x2BAB690`, and since the day
+before, so did we.**
+
+Two MinHook engines on one function do not compose. The second to install copies
+the already-patched prologue -- a jump -- into its trampoline, so calling "the
+original" jumps back into the first detour and the stack runs out. This was
+dismissed two days ago on the grounds that our hooks and LML's did not overlap,
+which was true then and stopped being true when `loadprobe` was written.
+
+**The entry is taken in the vtable instead of in the function.** Those two do
+compose: our pointer is what the dispatch reads, we call whatever was there, and
+whatever was there is LML's patched function. The vtable slot is at module
+`+0x366F818`, found from the two references the function has, and it is checked
+against `+0x2BAB690` before anything is written -- if something else is already
+in it, the probe leaves it alone and says so.
+
+It also puts us outermost, which is where this measurement wants to be: the
+request can be read before LML sees it and again after, and the difference is the
+answer.
+
+### And a second fault in the same build, worth recording separately
+
+`load_targets` ran from `init`, asking eleven store addresses for a hash before
+any store was initialised. Even without a crash it could not have worked -- an
+uninitialised store has nothing to find -- and every other probe in this project
+waits for `assetstore::populated` first. This one does now.
+
+Both faults were mine and both were introduced in the same sitting, which is what
+happens when a probe is extended three times without a run in between.
