@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <vector>
 
 // Files this plugin supplies to the game, from a folder called `update`.
@@ -68,6 +69,20 @@ inline bool parse_hash_name(const char* name, std::uint32_t* out) {
     *out = value;
     return true;
 }
+
+// The three places this project looks for its own files, so anything else that
+// needs one can look in the same order rather than inventing a fourth.
+[[nodiscard]] std::vector<std::filesystem::path> folders();
+
+// Where a name lives: the store that knows it and its streaming index.
+//
+// The same lookup binding uses -- joaat, then find_slot across the stores this
+// project has addresses for -- exposed because a probe wanting to work on one
+// named asset should not reimplement it and drift.
+//
+// Returns the store's short name, or nullptr when no store knows it.
+[[nodiscard]] const char* locate(std::uintptr_t module_base, const char* name,
+                                 std::uint32_t* streaming_index);
 
 // Reads the folder and builds the archive. False when the folder is empty or
 // absent, which is the normal state.

@@ -276,6 +276,25 @@ bool collect(const std::filesystem::path& root) {
 
 }  // namespace
 
+std::vector<std::filesystem::path> folders() { return candidates(); }
+
+const char* locate(std::uintptr_t module_base, const char* name, std::uint32_t* streaming_index) {
+    const std::uint32_t hash = assetstore::joaat(name);
+    for (const Store& where : kStores) {
+        assetstore::Store store{};
+        if (!assetstore::read_store(module_base + where.rva, &store) || !plausible(store)) {
+            continue;
+        }
+        const std::int32_t slot = assetstore::find_slot(store, hash);
+        if (slot < 0) {
+            continue;
+        }
+        *streaming_index = store.base_index + static_cast<std::uint32_t>(slot);
+        return where.name;
+    }
+    return nullptr;
+}
+
 bool prepare() {
     if (!g_archive.empty()) {
         return true;

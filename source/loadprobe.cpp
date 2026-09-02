@@ -13,6 +13,7 @@
 
 #include "log.h"
 #include "mem.h"
+#include "provider.h"
 
 namespace loadprobe {
 namespace {
@@ -127,6 +128,36 @@ constexpr std::size_t kMaxInjections = 8;
 Injection g_inject[kMaxInjections]{};
 std::atomic<std::size_t> g_injections{0};
 
+// Which asset to work on, by name, instead of whatever loads first.
+//
+// Taking the first three single-page requests answered "can we write here", and
+// it cannot answer anything else: nobody knows what those three were. A test you
+// cannot look at is not a test.
+//
+// So a line in `harvest.txt` names an asset -- `amb_wander@code_human_sack_wander@male_a@walk`,
+// say -- and it is resolved the way this project resolves every name: joaat,
+// then find_slot across the stores it knows, then base index plus slot. That
+// number is the streaming index, and it is what the load method is called with.
+//
+// Empty or missing means the old behaviour, which is still the right thing for
+// answering a question about the mechanism rather than about an asset.
+constexpr std::size_t kMaxTargets = 4;
+std::uint32_t g_target[kMaxTargets]{};
+std::atomic<std::size_t> g_targets{0};
+
+bool wanted(std::uint32_t index) {
+    const std::size_t count = g_targets.load(std::memory_order_relaxed);
+    if (count == 0) {
+        return true;  // no list: take what comes, as before
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (g_target[i] == index) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The ring only holds the first kRing calls; anything later has no record.
 bool c_records_one(unsigned long long call);
 
@@ -190,15 +221,16 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
     // Harvest and write back, before the fixup turns the pointers real.
     if (call < kRing) {
         const Captured& c = g_ring[call % kRing];
+        const std::uint32_t index = c.base_read ? c.base_index + c.slot : 0;
         if (c.records == 1 && c.record[0].second != 0 && c.record[0].packed != 0 &&
-            c.record[0].packed <= kHarvestMax) {
+            c.record[0].packed <= kHarvestMax && wanted(index)) {
             const std::size_t at = g_harvested.fetch_add(1, std::memory_order_relaxed);
             if (at < kHarvest && g_harvest[at].bytes != nullptr) {
                 Harvest& h = g_harvest[at];
                 const std::size_t size = static_cast<std::size_t>(c.record[0].packed);
                 if (peek(c.record[0].second, h.bytes, size)) {
                     h.size = size;
-                    h.index = c.base_read ? c.base_index + c.slot : 0;
+                    h.index = index;
                     h.written_back = poke(c.record[0].second, h.bytes, size);
                     h.ready.store(true, std::memory_order_release);
                 }
@@ -240,6 +272,52 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
 bool c_records_one(unsigned long long call) {
     return call < kRing && g_ring[call % kRing].records == 1 &&
            g_ring[call % kRing].record[0].second != 0 && g_ring[call % kRing].record[0].packed != 0;
+}
+
+// Resolves the names in `harvest.txt` to streaming indices.
+//
+// Same four places a name can live and the same lookup `provider` uses, so a
+// name that works there works here. The log prints the store, the slot and the
+// index, which is also the file name the harvest will get -- so the round trip
+// from "I want to change this animation" to "this is the file" is one line each
+// way.
+void load_targets(std::uintptr_t module_base) {
+    std::filesystem::path where;
+    for (const std::filesystem::path& root : provider::folders()) {
+        std::filesystem::path candidate = root;
+        candidate.remove_filename();
+        candidate /= L"harvest.txt";
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(candidate, ec)) {
+            where = candidate;
+            break;
+        }
+    }
+    if (where.empty()) {
+        logger::info("load: no harvest.txt -- taking the first requests that come");
+        return;
+    }
+
+    std::ifstream in(where);
+    std::string line;
+    while (std::getline(in, line) && g_targets < kMaxTargets) {
+        while (!line.empty() && (line.back() == '' || line.back() == ' ')) {
+            line.pop_back();
+        }
+        if (line.empty() || line[0] == '#') {
+            continue;
+        }
+        std::uint32_t index = 0;
+        const char* store = provider::locate(module_base, line.c_str(), &index);
+        if (store == nullptr) {
+            logger::info("load: \"{}\" is in none of the stores", line);
+            continue;
+        }
+        g_target[g_targets.fetch_add(1, std::memory_order_relaxed)] = index;
+        logger::info("load: \"{}\" is {} streaming index {} -- its harvest will be named", line,
+                     store, index);
+        logger::info("load:   {}_<size>.bin", index);
+    }
 }
 
 // Loads `inject\` once, on our own thread.
@@ -403,6 +481,7 @@ void init(std::uintptr_t module_base) {
     logger::info("load: watching the store load at +0x{:X} -- {} request(s) will be printed", kLoad,
                  kRing);
     logger::info("load:   and the first {} single-page ones are harvested and written back", kHarvest);
+    load_targets(module_base);
     load_injections();
 
     if (HANDLE handle = CreateThread(nullptr, 0, drain, nullptr, 0, nullptr)) {
