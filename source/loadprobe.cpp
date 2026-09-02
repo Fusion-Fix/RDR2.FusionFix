@@ -79,6 +79,7 @@ Captured g_ring[kRing]{};
 std::atomic<unsigned long long> g_written{0};
 std::atomic<unsigned long long> g_read{0};
 std::atomic<unsigned long long> g_calls{0};
+std::atomic<unsigned long long> g_seen{0};
 
 // Three of them, and they are allocated once at startup.
 //
@@ -193,6 +194,15 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
     std::uint32_t base = 0;
     const bool base_ok = peek(store + 8, &base, sizeof(base));
     const std::uint32_t index = base_ok ? base + static_cast<std::uint32_t>(slot) : 0;
+    // Counted before the filter, and that is the point.
+    //
+    // With a target list the probe is silent about everything else, so "no lines
+    // in the log" would have two readings: the asset never loaded, or something
+    // intercepted the load before it reached us. A total makes those different
+    // -- thousands of loads and none of them ours says one thing, no loads at all
+    // says another.
+    g_seen.fetch_add(1, std::memory_order_relaxed);
+
     const bool targeting = g_targets.load(std::memory_order_relaxed) != 0;
     if (targeting && !wanted(index)) {
         return g_original(store, slot, request);
@@ -425,8 +435,20 @@ void save(Harvest& h) {
 }
 
 DWORD WINAPI drain(LPVOID) {
+    unsigned long long reported = 0;
+    unsigned ticks = 0;
     for (;;) {
         Sleep(2000);
+
+        // Every ten seconds, so a silent run still says how much went past.
+        if (++ticks % 5 == 0) {
+            const unsigned long long seen = g_seen.load(std::memory_order_relaxed);
+            if (seen != reported) {
+                reported = seen;
+                logger::info("load: {} load(s) seen so far, {} of them watched", seen,
+                             g_calls.load(std::memory_order_relaxed));
+            }
+        }
         for (Harvest& h : g_harvest) {
             if (h.ready.exchange(false, std::memory_order_acquire)) {
                 save(h);
