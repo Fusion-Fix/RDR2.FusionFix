@@ -35,8 +35,30 @@ constexpr const char* kKnownVersion = "1.0.1491.50";
 // what was there is whatever LML patched. We end up outermost, which is also the
 // right place for the measurement -- the request can be read before LML sees it
 // and again afterwards, and the difference is the answer.
-constexpr std::uintptr_t kLoad = 0x2BAB690;         // for logging only
-constexpr std::uintptr_t kLoadVtableEntry = 0x366F818;
+// Both of them, because one was not enough.
+//
+// The run of 2026-09-02 resolved the texture to txd streaming index 144452, went
+// through every beard length, saw 424 loads and watched none of them.
+//
+// That is not evidence the asset does not come through here, and saying so was
+// too quick. A hash-named file out of a mod may belong to a beard length nobody
+// is wearing, or to John before he is playable -- an asset that never loads
+// cannot be seen loading, and nothing in that run established it should have.
+//
+// LML hooks two store load methods and we had hooked one. `+0x2BAB784` is the
+// other, its vtable entry is at `+0x366F4C8`, and 424 loads for a whole session
+// is low enough on its own to say that one of these covers a small part of what
+// the game streams.
+struct Slot {
+    std::uintptr_t function;  // for the log
+    std::uintptr_t entry;     // the vtable pointer we take
+};
+
+constexpr Slot kSlots[] = {
+    {0x2BAB690, 0x366F818},
+    {0x2BAB784, 0x366F4C8},
+};
+constexpr std::size_t kSlotCount = sizeof(kSlots) / sizeof(kSlots[0]);
 
 // From the decompilation of the descriptor constructor:
 //
@@ -53,7 +75,7 @@ constexpr std::size_t kHeadBytes = 32;
 // Everything full width. A byte-sized argument declared as `int` truncated a
 // register and crashed the game once in this project already.
 using LoadFn = std::uintptr_t (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t);
-LoadFn g_original = nullptr;
+LoadFn g_original[kSlotCount]{};
 std::uintptr_t g_module_base = 0;
 
 struct Record {
@@ -174,6 +196,7 @@ bool wanted(std::uint32_t index) {
 
 // The ring only holds the first kRing calls; anything later has no record.
 bool c_records_one(unsigned long long call);
+void note_store(std::uintptr_t store, std::uint32_t base);
 
 bool poke(std::uintptr_t to, const void* from, std::size_t count) {
     __try {
@@ -196,7 +219,8 @@ bool peek(std::uintptr_t from, void* to, std::size_t count) {
 // Copies and returns. Nothing here writes to the log, allocates, or takes a
 // lock: deviceprobe established what file I/O on the game's own thread inside a
 // function it calls constantly amounts to, and it is not a diagnostic.
-std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t request) {
+std::uintptr_t detour(std::size_t which, std::uintptr_t store, std::uintptr_t slot,
+                      std::uintptr_t request) {
     // Which request this is, and whether we care about it.
     //
     // With no target list this takes the first kRing calls, which is right for a
@@ -215,10 +239,11 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
     // -- thousands of loads and none of them ours says one thing, no loads at all
     // says another.
     g_seen.fetch_add(1, std::memory_order_relaxed);
+    note_store(store, base);
 
     const bool targeting = g_targets.load(std::memory_order_relaxed) != 0;
     if (targeting && !wanted(index)) {
-        return g_original(store, slot, request);
+        return g_original[which](store, slot, request);
     }
 
     const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
@@ -291,7 +316,7 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
         }
     }
 
-    const std::uintptr_t result = g_original(store, slot, request);
+    const std::uintptr_t result = g_original[which](store, slot, request);
 
     if (call < kRing) {
         Captured& out = g_ring[call % kRing];
@@ -320,6 +345,40 @@ bool c_records_one(unsigned long long call) {
 // way.
 // Names still waiting for a store to know them.
 std::vector<std::string> g_pending;
+
+// Which stores come through these functions at all.
+//
+// The question the single-asset test could not answer, and this one does not
+// depend on any particular asset loading: every distinct store pointer seen, with
+// a count. If the texture store never appears across a whole session then
+// textures do not stream through here, whatever any one beard was doing -- and if
+// it does appear, then the earlier silence was about that file and not about the
+// path.
+constexpr std::size_t kMaxStores = 16;
+struct Seen {
+    std::uintptr_t store;
+    std::uint32_t base;
+    std::atomic<unsigned long long> count;
+};
+Seen g_stores[kMaxStores]{};
+std::atomic<std::size_t> g_store_count{0};
+
+void note_store(std::uintptr_t store, std::uint32_t base) {
+    const std::size_t count = g_store_count.load(std::memory_order_acquire);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (g_stores[i].store == store) {
+            g_stores[i].count.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
+    if (count >= kMaxStores) {
+        return;
+    }
+    g_stores[count].store = store;
+    g_stores[count].base = base;
+    g_stores[count].count.store(1, std::memory_order_relaxed);
+    g_store_count.store(count + 1, std::memory_order_release);
+}
 
 // Asks again for the ones that are not resolved yet.
 //
@@ -433,6 +492,19 @@ void load_injections() {
     }
 }
 
+// One thunk per slot: a vtable entry carries nothing saying which it is. Two is
+// few enough to write out, and generating stubs the way packprobe does would be
+// more machinery than two lines deserve.
+std::uintptr_t detour_0(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t request) {
+    return detour(0, store, slot, request);
+}
+std::uintptr_t detour_1(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t request) {
+    return detour(1, store, slot, request);
+}
+
+using Detour = std::uintptr_t (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t);
+constexpr Detour kDetours[kSlotCount] = {detour_0, detour_1};
+
 std::string printable(const std::uint8_t* bytes, std::size_t count) {
     std::string out;
     for (std::size_t i = 0; i < count; ++i) {
@@ -502,6 +574,15 @@ DWORD WINAPI drain(LPVOID parameter) {
                 reported = seen;
                 logger::info("load: {} load(s) seen so far, {} of them watched", seen,
                              g_calls.load(std::memory_order_relaxed));
+                const std::size_t stores = g_store_count.load(std::memory_order_acquire);
+                for (std::size_t i = 0; i < stores; ++i) {
+                    logger::info("load:   store 0x{:016X} (module +0x{:X}?) base {}  {} load(s)",
+                                 g_stores[i].store,
+                                 g_stores[i].store > module_base ? g_stores[i].store - module_base
+                                                                 : 0,
+                                 g_stores[i].base,
+                                 g_stores[i].count.load(std::memory_order_relaxed));
+                }
             }
         }
         for (Harvest& h : g_harvest) {
@@ -560,48 +641,45 @@ void init(std::uintptr_t module_base) {
     const std::string version = mem::main_module_version();
     if (version != kKnownVersion) {
         logger::info("load: RDR2.exe is {} and +0x{:X} is only known for {}",
-                     version.empty() ? "<unknown>" : version, kLoad, kKnownVersion);
+                     version.empty() ? "<unknown>" : version, kSlots[0].function, kKnownVersion);
         return;
     }
 
     g_module_base = module_base;
 
-    // Swap the pointer, keeping whatever was there to call on.
-    const std::uintptr_t entry = module_base + kLoadVtableEntry;
-    std::uintptr_t was = 0;
-    if (!peek(entry, &was, sizeof(was)) || was == 0) {
-        logger::info("load: the vtable entry at +0x{:X} could not be read", kLoadVtableEntry);
-        return;
-    }
-    if (was != module_base + kLoad) {
-        logger::info("load: +0x{:X} holds +0x{:X}, expected +0x{:X} -- somebody else is already",
-                     kLoadVtableEntry, was - module_base, kLoad);
-        logger::info("load:   there, or these offsets are not for this build. Not touching it.");
-        return;
-    }
-    g_original = reinterpret_cast<LoadFn>(was);
+    // Swap each pointer, keeping whatever was there to call on.
+    std::size_t taken = 0;
+    for (std::size_t i = 0; i < kSlotCount; ++i) {
+        const std::uintptr_t entry = module_base + kSlots[i].entry;
+        std::uintptr_t was = 0;
+        if (!peek(entry, &was, sizeof(was)) || was != module_base + kSlots[i].function) {
+            logger::info("load: +0x{:X} does not hold +0x{:X} -- left alone", kSlots[i].entry,
+                         kSlots[i].function);
+            continue;
+        }
+        g_original[i] = reinterpret_cast<LoadFn>(was);
 
-    DWORD previous = 0;
-    const auto ours = reinterpret_cast<std::uintptr_t>(&detour);
-    if (VirtualProtect(reinterpret_cast<LPVOID>(entry), sizeof(ours), PAGE_READWRITE, &previous) ==
-        0) {
-        logger::info("load: the vtable page could not be made writable");
-        return;
+        DWORD previous = 0;
+        const auto ours = reinterpret_cast<std::uintptr_t>(kDetours[i]);
+        if (VirtualProtect(reinterpret_cast<LPVOID>(entry), sizeof(ours), PAGE_READWRITE,
+                           &previous) == 0) {
+            continue;
+        }
+        const bool wrote = poke(entry, &ours, sizeof(ours));
+        DWORD restored = 0;
+        VirtualProtect(reinterpret_cast<LPVOID>(entry), sizeof(ours), previous, &restored);
+        if (!wrote) {
+            logger::info("load: +0x{:X} could not be written", kSlots[i].entry);
+            continue;
+        }
+        ++taken;
+        logger::info("load: watching +0x{:X} through its vtable entry +0x{:X}", kSlots[i].function,
+                     kSlots[i].entry);
     }
-    const bool wrote = poke(entry, &ours, sizeof(ours));
-    DWORD restored = 0;
-    VirtualProtect(reinterpret_cast<LPVOID>(entry), sizeof(ours), previous, &restored);
-    if (!wrote) {
-        logger::info("load: the vtable entry could not be written");
+    if (taken == 0) {
         return;
-    }
-    for (Harvest& h : g_harvest) {
-        h.bytes = static_cast<std::uint8_t*>(
-            VirtualAlloc(nullptr, kHarvestMax, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     }
 
-    logger::info("load: watching the store load at +0x{:X} through its vtable entry +0x{:X}",
-                 kLoad, kLoadVtableEntry);
     logger::info("load:   {} request(s) will be printed", kRing);
     logger::info("load:   and the first {} single-page ones are harvested and written back", kHarvest);
     if (HANDLE handle = CreateThread(nullptr, 0, drain,

@@ -4159,3 +4159,30 @@ So a single attempt turned a timing difference into a wrong answer, which is the
 third time in two days that asking once at the wrong moment has produced
 something that looked like a result. Names now stay pending and are asked for
 again every two seconds until a store knows them.
+
+### An inconclusive run, and why calling it a negative was wrong
+
+2026-09-02. The target resolved -- `0xA5804433` is txd streaming index 144452 --
+every beard length was cycled through, 424 loads went past, and none of them was
+ours.
+
+I read that as "the asset does not come through this function". rschi pointed out
+what the reading assumed: **that it should have loaded at all.** A hash-named file
+out of somebody's mod may belong to a beard length nobody is wearing, or to John
+before he is playable. An asset that never loads cannot be seen loading, and
+nothing in the run established that this one should have.
+
+So it is inconclusive, not negative, and the difference matters -- the whole
+question is whether textures stream through these functions, and a null result
+that might just be the wrong asset cannot answer it.
+
+**The measurement that does not depend on any one asset**: tally every distinct
+store pointer that comes through, with counts. If the texture store never appears
+across a whole session then textures do not stream here, whatever any single
+beard was doing. If it does appear, the silence was about that file and not about
+the path.
+
+Two things are also fixed with it. `+0x2BAB784` is now watched as well -- LML
+hooks two of these and we had taken one, which on its own could explain the
+silence -- and 424 loads for a whole session was already low enough to suggest
+that one of them covers a small part of what the game streams.
