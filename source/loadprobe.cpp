@@ -183,13 +183,29 @@ bool peek(std::uintptr_t from, void* to, std::size_t count) {
 // lock: deviceprobe established what file I/O on the game's own thread inside a
 // function it calls constantly amounts to, and it is not a diagnostic.
 std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t request) {
+    // Which request this is, and whether we care about it.
+    //
+    // With no target list this takes the first kRing calls, which is right for a
+    // question about the mechanism. With one it must take the named asset
+    // *whenever* it loads -- a beard texture is nowhere near the first
+    // twenty-four requests, and gating on the call number would have watched the
+    // wrong part of the session and reported the silence as a result.
+    std::uint32_t base = 0;
+    const bool base_ok = peek(store + 8, &base, sizeof(base));
+    const std::uint32_t index = base_ok ? base + static_cast<std::uint32_t>(slot) : 0;
+    const bool targeting = g_targets.load(std::memory_order_relaxed) != 0;
+    if (targeting && !wanted(index)) {
+        return g_original(store, slot, request);
+    }
+
     const unsigned long long call = g_calls.fetch_add(1, std::memory_order_relaxed);
     if (call < kRing) {
         Captured& out = g_ring[call % kRing];
         std::memset(&out, 0, sizeof(out));
         out.store = store;
         out.slot = static_cast<std::uint32_t>(slot);
-        out.base_read = peek(store + 8, &out.base_index, sizeof(out.base_index));
+        out.base_read = base_ok;
+        out.base_index = base;
 
         std::uintptr_t list = 0;
         if (peek(request, &list, sizeof(list)) && list != 0 &&
@@ -221,9 +237,8 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
     // Harvest and write back, before the fixup turns the pointers real.
     if (call < kRing) {
         const Captured& c = g_ring[call % kRing];
-        const std::uint32_t index = c.base_read ? c.base_index + c.slot : 0;
         if (c.records == 1 && c.record[0].second != 0 && c.record[0].packed != 0 &&
-            c.record[0].packed <= kHarvestMax && wanted(index)) {
+            c.record[0].packed <= kHarvestMax) {
             const std::size_t at = g_harvested.fetch_add(1, std::memory_order_relaxed);
             if (at < kHarvest && g_harvest[at].bytes != nullptr) {
                 Harvest& h = g_harvest[at];
@@ -242,7 +257,6 @@ std::uintptr_t detour(std::uintptr_t store, std::uintptr_t slot, std::uintptr_t 
     // before the fixup turns the pointers real.
     if (c_records_one(call)) {
         const Captured& c = g_ring[call % kRing];
-        const std::uint32_t index = c.base_read ? c.base_index + c.slot : 0;
         const std::size_t size = static_cast<std::size_t>(c.record[0].packed);
         for (std::size_t i = 0; i < g_injections.load(std::memory_order_relaxed); ++i) {
             Injection& in = g_inject[i];
@@ -301,14 +315,22 @@ void load_targets(std::uintptr_t module_base) {
     std::ifstream in(where);
     std::string line;
     while (std::getline(in, line) && g_targets < kMaxTargets) {
-        while (!line.empty() && (line.back() == '' || line.back() == ' ')) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
             line.pop_back();
         }
         if (line.empty() || line[0] == '#') {
             continue;
         }
+        // A name that is already a hash is taken as one, exactly as the update
+        // folder does it -- files a mod tool could not name are written
+        // `0xA5804433`, and hashing that would hash the hash.
         std::uint32_t index = 0;
-        const char* store = provider::locate(module_base, line.c_str(), &index);
+        const char* store = nullptr;
+        if (std::uint32_t hash = 0; provider::parse_hash_name(line.c_str(), &hash)) {
+            store = provider::locate_hash(module_base, hash, &index);
+        } else {
+            store = provider::locate(module_base, line.c_str(), &index);
+        }
         if (store == nullptr) {
             logger::info("load: \"{}\" is in none of the stores", line);
             continue;

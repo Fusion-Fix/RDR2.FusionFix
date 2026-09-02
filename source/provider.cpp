@@ -278,8 +278,8 @@ bool collect(const std::filesystem::path& root) {
 
 std::vector<std::filesystem::path> folders() { return candidates(); }
 
-const char* locate(std::uintptr_t module_base, const char* name, std::uint32_t* streaming_index) {
-    const std::uint32_t hash = assetstore::joaat(name);
+const char* locate_hash(std::uintptr_t module_base, std::uint32_t hash,
+                        std::uint32_t* streaming_index) {
     for (const Store& where : kStores) {
         assetstore::Store store{};
         if (!assetstore::read_store(module_base + where.rva, &store) || !plausible(store)) {
@@ -293,6 +293,10 @@ const char* locate(std::uintptr_t module_base, const char* name, std::uint32_t* 
         return where.name;
     }
     return nullptr;
+}
+
+const char* locate(std::uintptr_t module_base, const char* name, std::uint32_t* streaming_index) {
+    return locate_hash(module_base, assetstore::joaat(name), streaming_index);
 }
 
 bool prepare() {

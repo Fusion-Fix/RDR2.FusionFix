@@ -84,6 +84,11 @@ inline bool parse_hash_name(const char* name, std::uint32_t* out) {
 [[nodiscard]] const char* locate(std::uintptr_t module_base, const char* name,
                                  std::uint32_t* streaming_index);
 
+// The same, for a hash somebody already has -- a file named `0x…`, or a value
+// out of one of the store maps.
+[[nodiscard]] const char* locate_hash(std::uintptr_t module_base, std::uint32_t hash,
+                                      std::uint32_t* streaming_index);
+
 // Reads the folder and builds the archive. False when the folder is empty or
 // absent, which is the normal state.
 bool prepare();
