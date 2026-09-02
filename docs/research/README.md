@@ -4186,3 +4186,37 @@ Two things are also fixed with it. `+0x2BAB784` is now watched as well -- LML
 hooks two of these and we had taken one, which on its own could explain the
 silence -- and 424 loads for a whole session was already low enough to suggest
 that one of them covers a small part of what the game streams.
+
+### Answered: textures do not stream through those two functions
+
+2026-09-02, 794 loads through both hooked slots, from exactly two stores:
+
+```
+store module +0x5A8ACF0  base 275431  373 load(s)     MapTypesStore
+store module +0x5A89F40  base 278031  421 load(s)     not yet named
+```
+
+**TxdStore, `+0x5A9DC50`, does not appear once.** So `+0x2BAB690` and
+`+0x2BAB784` are the load methods of two store types and textures are not among
+them -- which is the answer the single-asset run could not give, and it did not
+depend on any beard loading.
+
+It also confirms `MapTypesStore` at the address the name recipe derived: it is
+real and in use.
+
+**And it sharpens the question about LML.** Those two functions are exactly what
+`vfs.asi` hooks in its second wave, so its stream folder reaches those two store
+types this way -- and a texture in a stream folder must arrive by its other hook,
+`+0x25F6314`, the path-to-device resolver.
+
+Which contradicts something measured earlier and needs resolving rather than
+papering over: `fileprobe` watched four file-device entry points across a full
+session and saw `.rpf`, `.xml`, `.meta`, `.bin`, `.fxdb` and one `.PNG`, and no
+`.ytd` at all. Either `+0x25F6314` is asked for paths those four never see, or
+textures reach a stream folder some third way. That is the next thing to look at,
+and it is a decompilation rather than a run.
+
+**One obstacle to note before anyone tries**: LML hooks `+0x25F6314` too, and two
+MinHook patches on one function is what killed the loading screen on 2026-09-02.
+The vtable trick worked here because these were virtuals. Whether that one is
+reachable the same way has not been checked.
