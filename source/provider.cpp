@@ -155,14 +155,17 @@ HMODULE self() {
     return module;
 }
 
-// Three places, and the log says which one answered.
+// Three places, the game root first, and the log says which one answered.
 //
-// Under the plugin is where this project's own files belong -- uninstalling is
-// then deleting the plugin and its folder. The game root works too and is what
-// somebody coming from other mod tools will try first; the only argument against
-// it is that `update_1.rpf` through `update_4.rpf` already live there and
-// `update:` is one of the game's mount points, so the name is crowded. Beside
-// the log is for anyone who would rather not need elevation.
+// rschi's choice, 2026-09-02, and the better one. `update\` beside the game is
+// where somebody coming from any other mod tool looks, and it reads as belonging
+// to the game rather than to one plugin among several. My argument for putting it
+// under `plugins\` was tidiness -- everything this project owns in one place --
+// which is a maintainer's convenience and not a user's.
+//
+// The name is crowded there, with `update_1.rpf` through `update_4.rpf` beside it
+// and `update:` being one of the game's own mount points, so every log line names
+// the folder it actually read in full rather than saying "update".
 std::vector<std::filesystem::path> candidates() {
     std::vector<std::filesystem::path> out;
 
@@ -170,9 +173,9 @@ std::vector<std::filesystem::path> candidates() {
     if (self() != nullptr && GetModuleFileNameW(self(), path, MAX_PATH) != 0) {
         std::filesystem::path beside(path);
         beside.remove_filename();
-        out.push_back(beside / kFolder);
         // The game root, one level up from `plugins\`.
         out.push_back(beside.parent_path().parent_path() / kFolder);
+        out.push_back(beside / kFolder);
     }
     if (std::filesystem::path log = logger::path(); !log.empty()) {
         log.remove_filename();
