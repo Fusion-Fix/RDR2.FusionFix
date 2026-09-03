@@ -244,6 +244,33 @@ twice — once immediately, once when the game is running.
 Only on game version 1.0.1491.50.
 </details>
 
+<details>
+<summary><b>The countdown timer says "Message"</b> — the placeholder is gone</summary>
+
+Five Finger Fillet and any other timed activity draws the word `Message` above
+the clock. It is not a message: it is the placeholder a designer left in the
+widget, and a Blood Money update added the label that shows it. The clock itself
+is fine in both versions.
+
+The plugin supplies a corrected copy of the widget from an `update` folder beside
+the game, in an archive it builds and the game mounts. One text value in the file
+is emptied and nothing else changes -- the label and both its bindings stay, so
+content that does supply a message still gets one.
+
+Delete `update\core\countdown_timer.ymt` to turn it off. An empty folder does
+nothing at all.
+
+Two limits worth knowing. It takes effect about forty-five seconds after the game
+starts, because the widget can only be redirected while nothing is using it -- a
+countdown inside that window still shows the placeholder. And if a file called
+`appdata0.rpf` exists beside the game, the plugin leaves the whole thing alone
+rather than answer for a path the game already has; the log says so when it
+happens.
+
+Only on game version 1.0.1491.50.
+[How it was found](docs/research/README.md)
+</details>
+
 ### Animations
 
 <details>

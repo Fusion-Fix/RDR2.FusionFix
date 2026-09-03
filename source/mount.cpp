@@ -1,4 +1,4 @@
-#include "fileprobe.h"
+#include "mount.h"
 
 #include <windows.h>
 
@@ -18,7 +18,7 @@
 #include "rpf8.h"
 #include "provider.h"
 
-namespace fileprobe {
+namespace mount {
 namespace {
 
 constexpr const char* kKnownVersion = "1.0.1491.50";
@@ -55,6 +55,7 @@ ParseHeaderFn g_parse_header = nullptr;
 // What to answer with, and for which path. Empty means run one: watch only.
 std::string g_substitute_for;
 std::string g_substitute_with;
+bool g_target_absent = false;
 
 // Paths are logged once each. The game asks for the same handful thousands of
 // times and a log of that is not a map, it is noise.
@@ -65,6 +66,12 @@ std::atomic<unsigned long long> g_asked{0};
 constexpr std::size_t kMaxLogged = 400;
 
 void note(const char* what, const char* path) {
+#ifndef RDR2FF_PROBES
+    // A line per distinct path was how the file layer got mapped. That map is
+    // drawn; a shipped build has no use for four hundred of them.
+    (void)what;
+    (void)path;
+#else
     if (path == nullptr) {
         return;
     }
@@ -80,7 +87,8 @@ void note(const char* what, const char* path) {
             return;
         }
     }
-    logger::info("fileprobe: {} {}", what, path);
+    logger::info("mount: {} {}", what, path);
+#endif
 }
 
 // Only ever an exact match, and only for the one path the marker names.
@@ -99,6 +107,20 @@ const char* substitute(const char* path) {
     // result rather than a near miss.
     const char* trimmed = (path[0] == '/' || path[0] == '\\') ? path + 1 : path;
     if (g_substitute_for != trimmed) {
+        return path;
+    }
+    // Only where nothing is.
+    //
+    // This answers a path the game asks for and does not find, which is why it
+    // costs nothing: `appdata0.rpf` is absent on this installation and the game
+    // shrugs and moves on. Where it exists, answering would replace a real game
+    // file with our small archive -- and that is the one thing standing between
+    // this being a trick inside a probe and something anybody can install.
+    //
+    // Established once at startup rather than per call: the answer cannot change
+    // while the game runs, and this sits on a path the streaming system asks for
+    // constantly.
+    if (!g_target_absent) {
         return path;
     }
     return g_substitute_with.c_str();
@@ -221,7 +243,7 @@ DWORD WINAPI ask_the_object(LPVOID) {
 
     std::uintptr_t array = 0;
     if (!read_pointer_guarded(g_module_base + kImageArray, &array) || array == 0) {
-        logger::info("fileprobe: the image array could not be read");
+        logger::info("mount: the image array could not be read");
         return 0;
     }
 
@@ -233,7 +255,7 @@ DWORD WINAPI ask_the_object(LPVOID) {
 
     const auto expected = static_cast<std::uint32_t>(
         provider::entry_count() != 0 ? provider::entry_count() : 1);
-    logger::info("fileprobe: looking for key 0x00FF with {} entr{}", expected,
+    logger::info("mount: looking for key 0x00FF with {} entr{}", expected,
                  expected == 1 ? "y" : "ies");
 
     std::uint32_t mounted = 0;
@@ -269,12 +291,12 @@ DWORD WINAPI ask_the_object(LPVOID) {
     }
     }
 
-    logger::info("fileprobe: {} mounted archive(s) in the image array", mounted);
+    logger::info("mount: {} mounted archive(s) in the image array", mounted);
     if (found == kMaxImages) {
-        logger::info("fileprobe: ours is NOT among them -- accepted at parse, not mounted");
+        logger::info("mount: ours is NOT among them -- accepted at parse, not mounted");
         return 0;
     }
-    logger::info("fileprobe: ours is mounted as image {:04X}", found);
+    logger::info("mount: ours is mounted as image {:04X}", found);
 
     // The image id is found rather than assumed. It was 0001 the first time and
     // there is no reason it has to stay that -- ids are handed out in mount
@@ -285,7 +307,7 @@ DWORD WINAPI ask_the_object(LPVOID) {
         }
         Sleep(kIntervalMs);
     }
-    logger::info("fileprobe: gave up after {} s -- see the update lines for what was busy",
+    logger::info("mount: gave up after {} s -- see the update lines for what was busy",
                  kAttempts * kIntervalMs / 1000);
     return 0;
 }
@@ -349,7 +371,7 @@ std::uintptr_t parse_header_detour(std::uintptr_t self, const char* path, std::u
         std::uintptr_t at_zero = 0;
         const bool got = read_pointer_guarded(self, &at_zero);
         const mem::Region module = mem::main_module();
-        logger::info("fileprobe:   ours: this 0x{:016X}, last {}, [this] 0x{:016X} {}", self, last,
+        logger::info("mount:   ours: this 0x{:016X}, last {}, [this] 0x{:016X} {}", self, last,
                      at_zero,
                      !got            ? "(unreadable)"
                      : module.contains(at_zero)
@@ -358,11 +380,11 @@ std::uintptr_t parse_header_detour(std::uintptr_t self, const char* path, std::u
     }
 
     if (read) {
-        logger::info("fileprobe: ParseHeader(\"{}\") key 0x{:04X}, {} entries -> {}{}",
+        logger::info("mount: ParseHeader(\"{}\") key 0x{:04X}, {} entries -> {}{}",
                      path != nullptr ? path : "<null>", key, count, verdict,
                      ours ? "     <- OURS" : "");
     } else {
-        logger::info("fileprobe: ParseHeader(\"{}\") -> {}, table not readable{}",
+        logger::info("mount: ParseHeader(\"{}\") -> {}, table not readable{}",
                      path != nullptr ? path : "<null>", verdict, ours ? "     <- OURS" : "");
     }
     return result;
@@ -372,7 +394,7 @@ bool hook_one(const std::vector<mem::NamedRegion>& sections, const char* signatu
               void** original, const char* name) {
     const auto pattern = mem::parse_pattern(signature);
     if (!pattern) {
-        logger::info("fileprobe: {} -- malformed signature", name);
+        logger::info("mount: {} -- malformed signature", name);
         return false;
     }
     std::vector<std::uintptr_t> hits;
@@ -380,15 +402,15 @@ bool hook_one(const std::vector<mem::NamedRegion>& sections, const char* signatu
         mem::find_all(region, *pattern, hits);
     }
     if (hits.size() != 1) {
-        logger::info("fileprobe: {} matched {} time(s), need 1", name, hits.size());
+        logger::info("mount: {} matched {} time(s), need 1", name, hits.size());
         return false;
     }
     auto* target = reinterpret_cast<void*>(hits.front());
     if (MH_CreateHook(target, detour, original) != MH_OK || MH_EnableHook(target) != MH_OK) {
-        logger::info("fileprobe: {} -- hooking failed", name);
+        logger::info("mount: {} -- hooking failed", name);
         return false;
     }
-    logger::info("fileprobe: {} hooked at module +0x{:X}", name, hits.front() - mem::main_module().base);
+    logger::info("mount: {} hooked at module +0x{:X}", name, hits.front() - mem::main_module().base);
     return true;
 }
 
@@ -469,7 +491,7 @@ bool read_marker(std::string& path) {
     marker.replace_filename(L"substitute.txt");
     std::ifstream in(marker);
     if (!in) {
-        logger::info("fileprobe: no {}, using the compiled-in path", marker.string());
+        logger::info("mount: no {}, using the compiled-in path", marker.string());
         return false;
     }
     std::getline(in, path);
@@ -482,12 +504,9 @@ bool read_marker(std::string& path) {
 }  // namespace
 
 void init(std::uintptr_t module_base) {
-#ifndef RDR2FF_PROBES
-    (void)module_base;
-#else
     const std::string version = mem::main_module_version();
     if (version != kKnownVersion) {
-        logger::info("fileprobe: RDR2.exe is {} and these offsets are only known for {}",
+        logger::info("mount: RDR2.exe is {} and these offsets are only known for {}",
                      version.empty() ? "<unknown>" : version, kKnownVersion);
         return;
     }
@@ -504,14 +523,17 @@ void init(std::uintptr_t module_base) {
     hook_one(sections, kGetAttributesSig, reinterpret_cast<void*>(&get_attributes_detour),
              reinterpret_cast<void**>(&g_get_attributes), "GetAttributes");
 
+    // Only under --with-probes: it is how the format questions were answered and
+    // it has nothing left to say once they are. A shipped build does not need a
+    // line per archive the game opens.
+#ifdef RDR2FF_PROBES
     auto* parse = reinterpret_cast<void*>(module_base + kParseHeader);
     if (MH_CreateHook(parse, reinterpret_cast<void*>(&parse_header_detour),
                       reinterpret_cast<void**>(&g_parse_header)) == MH_OK &&
         MH_EnableHook(parse) == MH_OK) {
-        logger::info("fileprobe: ParseHeader hooked at module +0x{:X}", kParseHeader);
-    } else {
-        logger::info("fileprobe: ParseHeader -- hooking failed, which is the one that matters");
+        logger::info("mount: ParseHeader hooked at module +0x{:X}", kParseHeader);
     }
+#endif
 
     std::string wanted;
     if (!read_marker(wanted)) {
@@ -522,7 +544,30 @@ void init(std::uintptr_t module_base) {
     mini.replace_filename(L"mini.rpf");
     std::string error;
     if (!write_mini_archive(mini, error)) {
-        logger::info("fileprobe: {} {}", mini.string(), error);
+        logger::info("mount: {} {}", mini.string(), error);
+        return;
+    }
+
+    // The game's own directory is where a relative path like `appdata0.rpf`
+    // resolves from, so that is where the question is asked.
+    std::error_code ec;
+    std::filesystem::path root;
+    {
+        wchar_t here[MAX_PATH]{};
+        HMODULE us = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&kKnownVersion), &us);
+        if (us != nullptr && GetModuleFileNameW(us, here, MAX_PATH) != 0) {
+            root = std::filesystem::path(here).parent_path().parent_path();
+        }
+    }
+    const std::filesystem::path occupied = root / wanted;
+    g_target_absent = !root.empty() && !std::filesystem::exists(occupied, ec);
+    if (!g_target_absent) {
+        logger::info("mount: {} exists -- not answering it, so nothing of the game's is",
+                     occupied.string());
+        logger::info("mount:   replaced. The update folder is not mounted this run.");
         return;
     }
 
@@ -533,10 +578,8 @@ void init(std::uintptr_t module_base) {
         CloseHandle(handle);
     }
 
-    logger::info("fileprobe: answering \"{}\"", g_substitute_for);
-    logger::info("fileprobe:   with {}", g_substitute_with);
-    logger::info("fileprobe:   watch for the ParseHeader line marked OURS");
-#endif
+    logger::info("mount: answering \"{}\"", g_substitute_for);
+    logger::info("mount:   with {}", g_substitute_with);
 }
 
-}  // namespace fileprobe
+}  // namespace mount

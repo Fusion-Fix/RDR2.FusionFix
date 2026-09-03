@@ -35,8 +35,8 @@
 // finding is credited in docs/research/README.md.
 //
 // Compiles to nothing without RDR2FF_PROBES.
-namespace fileprobe {
+namespace mount {
 
 void init(std::uintptr_t module_base);
 
-}  // namespace fileprobe
+}  // namespace mount

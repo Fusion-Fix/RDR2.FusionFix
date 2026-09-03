@@ -31,7 +31,7 @@
 #include "tocprobe.h"
 #include "config.h"
 #include "dump.h"
-#include "fileprobe.h"
+#include "mount.h"
 #include "fov.h"
 #include "framelimit.h"
 #include "frametick.h"
@@ -609,7 +609,7 @@ DWORD WINAPI worker(LPVOID) {
         storeprobe::init(module.base, config::current().datafile_redirects);
         toc::init(module.base);
         packprobe::init(module.base);
-        fileprobe::init(module.base);
+        mount::init(module.base);
         loadprobe::init(module.base);
         widgetprobe::init(module.base);
 
