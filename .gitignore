@@ -4,6 +4,7 @@
 ## Get latest from https://github.com/github/gitignore/blob/master/VisualStudio.gitignore
 
 # User-specific files
+.env
 *.suo
 *.user
 *.userosscache
@@ -217,19 +218,19 @@ node_modules/
 # Output artifact
 RDR2.FusionFix.zip
 data/plugins/RDR2.FusionFix.asi
+data/**/*.asi
+data/**/*.dll
+data/**/*.prx
+data/**/*.elf
+data/**/*.map
+data/**/*.asisettings*.json
+*.o
+*.d
+source/exports.c
+*.elf.objects/
+*.prx.objects/
 
-# MinHook, fetched by premake5.lua at generation time
-external/*/
-!external/.gitkeep
-
-# Internal working file: machine paths, environment notes, not for the org
+# Local working files and reference material, not for the repository
 CLAUDE.md
-
-# Reference material from other people's mods.
-#
-# Handed over to be read, not to be redistributed: 452 MB of someone else's
-# work under their own licence, and a `git add -A` away from being committed
-# into a repository that is not ours to publish it from.
-docs/Catalogue Improvements/
 docs/reference/
 *.rar

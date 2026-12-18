@@ -1,0 +1,6 @@
+SETTINGS ASISETTINGS "../settings.json"
+en ASISETTINGS_TEXT "../../text/en.json"
+de ASISETTINGS_TEXT "../../text/de.json"
+fr ASISETTINGS_TEXT "../../text/fr.json"
+es ASISETTINGS_TEXT "../../text/es.json"
+it ASISETTINGS_TEXT "../../text/it.json"

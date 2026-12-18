@@ -1,0 +1,187 @@
+{
+  "format": "asi-settings",
+  "version": "1.0",
+  "plugin": {
+    "name": "@plugin.name",
+    "priority": 100,
+    "games": [
+      {
+        "name": "Red Dead Redemption 2",
+        "exe": [
+          "RDR2.exe"
+        ]
+      }
+    ]
+  },
+  "pages": [
+    {
+      "id": "display",
+      "title": "@page.display",
+      "section": "display"
+    },
+    {
+      "id": "game",
+      "title": "@page.game",
+      "section": "gameplay"
+    },
+    {
+      "id": "advanced",
+      "title": "@page.advanced",
+      "section": "advanced"
+    }
+  ],
+  "settings": [
+    {
+      "id": "MAIN.CutsceneBorders",
+      "type": "choice",
+      "default": 3,
+      "label": "@CutsceneBorders",
+      "description": "@CutsceneBorders.description",
+      "page": "display",
+      "apply": "live",
+      "choices": [
+        {
+          "value": 0,
+          "label": "@CutsceneBorders.0"
+        },
+        {
+          "value": 1,
+          "label": "@CutsceneBorders.1"
+        },
+        {
+          "value": 2,
+          "label": "@CutsceneBorders.2"
+        },
+        {
+          "value": 3,
+          "label": "@CutsceneBorders.3"
+        }
+      ],
+      "presets": {
+        "vanilla": 3,
+        "recommended": 3,
+        "enhanced": 3
+      }
+    },
+    {
+      "id": "MAIN.AnimatedCutsceneBorders",
+      "type": "bool",
+      "default": true,
+      "label": "@AnimatedCutsceneBorders",
+      "description": "@AnimatedCutsceneBorders.description",
+      "page": "display",
+      "apply": "live",
+      "presets": {
+        "vanilla": true,
+        "recommended": true,
+        "enhanced": true
+      }
+    },
+    {
+      "id": "MAIN.FPSLimit",
+      "type": "int",
+      "default": 0,
+      "min": 30,
+      "max": 1000,
+      "unit": "fps",
+      "special": [
+        {
+          "value": 0,
+          "label": "@FPSLimit.unlimited"
+        },
+        {
+          "value": -1,
+          "label": "@FPSLimit.monitor"
+        }
+      ],
+      "suggestions": [
+        {
+          "value": 30
+        },
+        {
+          "value": 60
+        },
+        {
+          "value": 120
+        },
+        {
+          "value": 144
+        },
+        {
+          "value": 165
+        },
+        {
+          "value": 240
+        }
+      ],
+      "label": "@FPSLimit",
+      "description": "@FPSLimit.description",
+      "page": "display",
+      "apply": "live",
+      "presets": {
+        "vanilla": 0,
+        "recommended": 0,
+        "enhanced": 0
+      }
+    },
+    {
+      "id": "MAIN.SkipIntro",
+      "type": "bool",
+      "default": true,
+      "label": "@SkipIntro",
+      "description": "@SkipIntro.description",
+      "page": "game",
+      "apply": "restart",
+      "presets": {
+        "vanilla": false,
+        "recommended": true,
+        "enhanced": true
+      }
+    },
+    {
+      "id": "MAIN.SkipMenu",
+      "type": "bool",
+      "default": false,
+      "label": "@SkipMenu",
+      "description": "@SkipMenu.description",
+      "page": "game",
+      "apply": "restart",
+      "presets": {
+        "vanilla": false,
+        "recommended": false,
+        "enhanced": true
+      }
+    },
+    {
+      "id": "MEMORY.HeapSize",
+      "type": "int",
+      "default": 0,
+      "min": 692,
+      "max": 4092,
+      "step": 4,
+      "unit": "MB",
+      "special": [
+        {
+          "value": 0,
+          "label": "@HeapSize.default"
+        }
+      ],
+      "suggestions": [
+        {
+          "value": 1024
+        },
+        {
+          "value": 1400
+        },
+        {
+          "value": 2048
+        }
+      ],
+      "label": "@HeapSize",
+      "description": "@HeapSize.description",
+      "page": "advanced",
+      "apply": "restart",
+      "visibility": "editor"
+    }
+  ]
+}
