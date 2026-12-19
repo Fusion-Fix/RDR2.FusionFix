@@ -9,8 +9,6 @@
   "CutsceneBorders.1": "Letterbox",
   "CutsceneBorders.2": "Pillarbox",
   "CutsceneBorders.3": "Les deux",
-  "AnimatedCutsceneBorders": "Bandes animées",
-  "AnimatedCutsceneBorders.description": "Les bandes glissent à l'écran comme dans l'original. Désactivé les affiche immédiatement.",
   "FPSLimit": "Limite d'images par seconde",
   "FPSLimit.description": "Limite le nombre d'images par seconde. Illimité laisse le jeu décider ; Fréquence de l'écran suit l'affichage. S'applique immédiatement.",
   "FPSLimit.unlimited": "Illimité",

@@ -53,8 +53,7 @@ This project aims to fix issues in Red Dead Redemption 2 and add a few options. 
 
 Settings are saved in `plugins/RDR2.FusionFix.cfg`, which is written in full with a comment for every setting when it's missing. Edit it while the game is closed, or change the settings in [FusionFixHub](https://fusionfix.io), also while the game runs. Three presets set everything at once: **Vanilla** (the original game with only its problems fixed), **Recommended** (the defaults) and **Enhanced**.
 
-- **CutsceneBorders**, how cutscenes fill screens that aren't 16:9. **Both** (default) shows the 2.35:1 picture as large as the screen allows, with bars where the screen is wider or taller; **Letterbox** keeps only the bars above and below, **Pillarbox** only the bars at the sides, **Off** fills the whole screen. Applies immediately
-- **AnimatedCutsceneBorders**, the bars slide in and out as in the original; off shows them at once
+- **CutsceneBorders**, the bars around cutscenes, which are framed at 2.35:1. **Both** (default) shows the picture as large as the screen allows: bars above and below on 16:9 and narrower screens, bars at the sides on screens wider than 2.35:1 such as 32:9, and none on 21:9. **Letterbox** keeps only the bars above and below, **Pillarbox** only the bars at the sides, **Off** fills the whole screen. Applies immediately
 - **FPSLimit**, limits the frame rate: Unlimited, the refresh rate of the display, or 30 to 1000 FPS. Applies immediately
 - **SkipIntro**, starts at the loading screen, past the logo movie and the legal screen
 - **SkipMenu**, starts Story Mode right away instead of the main menu
@@ -62,20 +61,9 @@ Settings are saved in `plugins/RDR2.FusionFix.cfg`, which is written in full wit
 
 ### Fixes
 
-- **Cutscenes on ultrawide screens** keep the picture the director framed. The original boxes them in on all four sides of a 21:9 or 32:9 screen; the picture now fills the screen, or on screens wider than 2.35:1 its full height, and shows what the 16:9 picture showed
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-dark.svg">
-  <img src="docs/comparison-light.svg" alt="Three 21:9 frames: the game as shipped with bars on all sides, the bars removed with more scene showing, and this fix with the original framing across the full screen">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/comparison-32-9-dark.svg">
-  <img src="docs/comparison-32-9-light.svg" alt="Three 32:9 frames: the game as shipped with bars on all sides, the shot framed by side bars, and the same shot filling the width">
-</picture>
-
+- **Cutscenes on ultrawide screens** fill the screen and keep the framing of the original 16:9 picture. The original boxes them in with bars on all four sides of a 21:9 or 32:9 screen; now they fill a 21:9 screen and the full height of a 32:9 screen, and show the same part of the scene as on a 16:9 screen
 - **Black side bars** behind the pause menu, shops and the photo mode on screens wider than 16:9 are gone
-- **The intro movie and full-screen picture effects** keep their proportions on wider screens instead of being stretched and smeared at the edges
+- **Full-screen picture effects** in cutscenes, the pause menu and the photo mode keep their proportions and fill wider screens, without smeared edges
 - **Typing lags in other programs** while the game runs: the game no longer installs a system-wide keyboard hook
 - **Mice with high polling rates** (up to 8000 Hz) no longer freeze the game: every mouse move still reaches the camera, so turning stays the same at any polling rate
 - **Carrying sacks** at camp and at Beecher's Hope plays the original animation again

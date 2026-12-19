@@ -64,20 +64,6 @@
       }
     },
     {
-      "id": "MAIN.AnimatedCutsceneBorders",
-      "type": "bool",
-      "default": true,
-      "label": "@AnimatedCutsceneBorders",
-      "description": "@AnimatedCutsceneBorders.description",
-      "page": "display",
-      "apply": "live",
-      "presets": {
-        "vanilla": true,
-        "recommended": true,
-        "enhanced": true
-      }
-    },
-    {
       "id": "MAIN.FPSLimit",
       "type": "int",
       "default": 0,

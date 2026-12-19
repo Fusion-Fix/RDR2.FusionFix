@@ -9,8 +9,6 @@
   "CutsceneBorders.1": "Letterbox",
   "CutsceneBorders.2": "Pillarbox",
   "CutsceneBorders.3": "Both",
-  "AnimatedCutsceneBorders": "Animated borders",
-  "AnimatedCutsceneBorders.description": "The cutscene borders slide in and out as in the original. Off shows them at once.",
   "FPSLimit": "Frame rate limit",
   "FPSLimit.description": "Limits frames per second. Unlimited leaves the frame rate to the game; Monitor refresh rate follows the display. Applies immediately.",
   "FPSLimit.unlimited": "Unlimited",

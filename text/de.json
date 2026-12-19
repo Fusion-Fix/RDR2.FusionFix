@@ -9,8 +9,6 @@
   "CutsceneBorders.1": "Letterbox",
   "CutsceneBorders.2": "Pillarbox",
   "CutsceneBorders.3": "Beide",
-  "AnimatedCutsceneBorders": "Animierte Balken",
-  "AnimatedCutsceneBorders.description": "Die Balken gleiten wie im Original herein und hinaus. Aus zeigt sie sofort.",
   "FPSLimit": "Bildratenbegrenzung",
   "FPSLimit.description": "Begrenzt die Bilder pro Sekunde. Unbegrenzt überlässt die Bildrate dem Spiel; Bildwiederholrate folgt dem Bildschirm. Wirkt sofort.",
   "FPSLimit.unlimited": "Unbegrenzt",

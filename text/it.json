@@ -9,8 +9,6 @@
   "CutsceneBorders.1": "Letterbox",
   "CutsceneBorders.2": "Pillarbox",
   "CutsceneBorders.3": "Entrambe",
-  "AnimatedCutsceneBorders": "Bande animate",
-  "AnimatedCutsceneBorders.description": "Le bande entrano ed escono scorrendo come nell'originale. Disattivato le mostra subito.",
   "FPSLimit": "Limite fotogrammi",
   "FPSLimit.description": "Limita i fotogrammi al secondo. Illimitato lascia la frequenza al gioco; Frequenza del monitor segue lo schermo. Si applica subito.",
   "FPSLimit.unlimited": "Illimitato",

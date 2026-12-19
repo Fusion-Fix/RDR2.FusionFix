@@ -7,7 +7,7 @@ export module cutscenes;
 
 import common;
 
-// Cutscenes on screens of any shape (MAIN.CutsceneBorders, MAIN.AnimatedCutsceneBorders).
+// Cutscenes on screens of any shape (MAIN.CutsceneBorders).
 //
 // The game frames its cutscenes for a 16:9 screen with bars at a wider aspect, usually 2.35:1. On a wider screen it
 // renders the scene across the whole screen with the same vertical field of view and then covers it with bars at the
@@ -66,12 +66,9 @@ namespace
         return float(*ScreenWidth) / float(*ScreenHeight);
     }
 
-    float BarWeight(float weight)
+    float BarWeight(uint8_t* state)
     {
-        weight = std::clamp(weight, 0.0f, 1.0f);
-        if (!FixSettings().Bool("MAIN.AnimatedCutsceneBorders"))
-            return weight > 0.0f ? 1.0f : 0.0f;
-        return weight;
+        return std::clamp(Letterbox::Field<float>(state, Letterbox::Weight), 0.0f, 1.0f);
     }
 
     // How much the tangent of half the vertical field of view shrinks once the bars are fully in: the picture then fills
@@ -97,7 +94,7 @@ namespace
     // The game's viewport update for the main camera, right before the field of view goes into the projection
     void SetPerspective(SafetyHookContext& ctx)
     {
-        const float weight = BarWeight(Letterbox::Field<float>(Letterbox::State, Letterbox::Weight));
+        const float weight = BarWeight(Letterbox::State);
         if (weight <= 0.0f)
             return;
 
@@ -138,7 +135,7 @@ namespace
         if (mode != BordersPillarbox && mode != BordersBoth)
             side = 0.0f;
 
-        const float weight = BarWeight(Letterbox::Field<float>(copy, Letterbox::Weight));
+        const float weight = BarWeight(copy);
         top *= weight;
         side *= weight;
 
@@ -158,33 +155,34 @@ namespace
         DrawMenuBarsHook.call(target, alpha);
     }
 
-    // Maps a full-screen 16:9 picture (the intro movie, the photo mode filters, screen effects) to the screen as a
-    // texture scale and offset. The game stretches it to the width of a wider screen; here it keeps its proportions and
-    // covers the picture area of the screen instead, the part above and below cut off.
+    // Maps a full-screen 16:9 picture (the photo mode filters, screen effects) to the screen as a texture scale and
+    // offset, and tells whether the game draws its black side bars over the screen. On a wider screen the game puts the
+    // picture in the middle at 16:9, where those bars or the cutscene's bars hide its edges. Where the bars are gone, it
+    // keeps its proportions and covers the area between the cutscene's side bars, or the whole screen without them.
+    // Anything else, such as the opening's titles, stays at 16:9 as in the original.
     bool FitOverlay(float* scale, float* offset)
     {
-        float originalScale[2] = { scale[0], scale[1] };
-        float originalOffset[2] = { offset[0], offset[1] };
-        const bool result = FitOverlayHook.call<bool>(originalScale, originalOffset);
+        float fittedScale[2] = { scale[0], scale[1] };
+        float fittedOffset[2] = { offset[0], offset[1] };
+        const bool menuBars = FitOverlayHook.call<bool>(fittedScale, fittedOffset);
 
+        uint8_t* copy = Letterbox::State + Letterbox::DrawCopy;
+        const bool cutsceneBars = Letterbox::Field<uint8_t>(copy, Letterbox::DrawActive);
         const float screenAspect = ScreenAspect();
-        if (screenAspect <= Aspect16x9 + 0.001f)
+        if (screenAspect <= Aspect16x9 + 0.001f || (!menuBars && !cutsceneBars))
         {
-            scale[0] = originalScale[0];
-            scale[1] = originalScale[1];
-            offset[0] = originalOffset[0];
-            offset[1] = originalOffset[1];
-            return result;
+            scale[0] = fittedScale[0];
+            scale[1] = fittedScale[1];
+            offset[0] = fittedOffset[0];
+            offset[1] = fittedOffset[1];
+            return menuBars;
         }
 
-        float pictureAspect = screenAspect;
-        const int mode = FixSettings().Int("MAIN.CutsceneBorders");
-        const float framedAspect = Letterbox::FramedAspect();
-        if ((mode == BordersPillarbox || mode == BordersBoth) && screenAspect > framedAspect && !NearlyFramedAspect(screenAspect, framedAspect))
-        {
-            const float weight = BarWeight(Letterbox::Field<float>(Letterbox::State + Letterbox::DrawCopy, Letterbox::Weight));
-            pictureAspect += (framedAspect - screenAspect) * weight;
-        }
+        // The side bars the copy for the render thread got in CopyLetterbox
+        float side = 0.0f;
+        if (cutsceneBars && Letterbox::Field<uint8_t>(copy, Letterbox::SideBarsOn))
+            side = Letterbox::Field<float>(copy, Letterbox::SideBar);
+        const float pictureAspect = screenAspect * (1.0f - 2.0f * side);
 
         const float horizontal = screenAspect / pictureAspect;
         const float vertical = Aspect16x9 / pictureAspect;
@@ -192,7 +190,7 @@ namespace
         offset[0] = offset[0] * horizontal + (1.0f - horizontal) * 0.5f;
         scale[1] *= vertical;
         offset[1] = offset[1] * vertical + (1.0f - vertical) * 0.5f;
-        return result;
+        return menuBars;
     }
 }
 
