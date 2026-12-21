@@ -1,6 +1,9 @@
 module;
 
 #include <common.hxx>
+#ifdef ASI_OVERLAY
+#include "StoryDebug.hpp"
+#endif
 #include "FixSettings.hpp"
 
 export module framelimit;
@@ -79,7 +82,14 @@ namespace
     void Wait()
     {
         static LONGLONG next = 0;
+#ifdef ASI_OVERLAY
+        const int32_t limit = StoryDebug::Limit(FixSettings().Int("MAIN.FPSLimit"));
+        static int previous = 0;
+        if (previous != limit) next = 0;
+        previous = limit;
+#else
         const int32_t limit = FixSettings().Int("MAIN.FPSLimit");
+#endif
         if (limit == 0)
         {
             next = 0;

@@ -1,6 +1,9 @@
 module;
 
 #include <common.hxx>
+#ifdef ASI_OVERLAY
+#include "StoryDebug.hpp"
+#endif
 #include "FixSettings.hpp"
 
 export module cutscenes;
@@ -94,6 +97,9 @@ namespace
     // The game's viewport update for the main camera, right before the field of view goes into the projection
     void SetPerspective(SafetyHookContext& ctx)
     {
+#ifdef ASI_OVERLAY
+        StoryDebug::Perspective(ctx);
+#endif
         const float weight = BarWeight(Letterbox::State);
         if (weight <= 0.0f)
             return;
@@ -223,6 +229,13 @@ public:
             pattern = hook::pattern("48 8B C4 48 89 58 08 56 57 41 56 48 81 EC C0 00 00 00 0F 29 70 D8");
             auto drawMenuBars = pattern.get_first();
 
+#ifdef ASI_OVERLAY
+            auto matrix = hook::pattern("49 8B CE 4C 8D 44 24 50 4C 0F 45 C6 48 8D 54 24 50 E8 ? ? ? ? E8 ? ? ? ? 48 8D 4D 40");
+            static auto view = safetyhook::create_mid(matrix.get_first(17), [](SafetyHookContext& ctx)
+            {
+                StoryDebug::View(ctx, BarWeight(Letterbox::State) > 0.0f);
+            });
+#endif
             SetPerspectiveHook = safetyhook::create_mid(setPerspective, SetPerspective);
             CopyLetterboxHook = safetyhook::create_inline(copyLetterbox, CopyLetterbox);
             DrawMenuBarsHook = safetyhook::create_inline(drawMenuBars, DrawMenuBars);

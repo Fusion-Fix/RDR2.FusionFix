@@ -1,6 +1,9 @@
 module;
 
 #include <common.hxx>
+#ifdef ASI_OVERLAY
+#include "StoryDebug.hpp"
+#endif
 #include <optional>
 
 export module input;
@@ -143,7 +146,12 @@ namespace
                 return UINT(-1);
             std::memcpy(pData, &pending->input, size);
             if (uiCommand == RID_INPUT)
+            {
+#ifdef ASI_OVERLAY
+                StoryDebug::Mouse(*static_cast<RAWINPUT*>(pData));
+#endif
                 pending->used = false;
+            }
             return size;
         }
 
@@ -159,6 +167,9 @@ namespace
         {
             input.data.mouse.lLastX = lastInput.data.mouse.lLastX;
             input.data.mouse.lLastY = lastInput.data.mouse.lLastY;
+#ifdef ASI_OVERLAY
+            StoryDebug::Mouse(input, true);
+#endif
             return result;
         }
 
@@ -170,6 +181,9 @@ namespace
             lastHandle = hRawInput;
             lastInput = input;
         }
+#ifdef ASI_OVERLAY
+        StoryDebug::Mouse(input);
+#endif
         return result;
     }
 }

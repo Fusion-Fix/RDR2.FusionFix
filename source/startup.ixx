@@ -1,6 +1,9 @@
 module;
 
 #include <common.hxx>
+#ifdef ASI_OVERLAY
+#include "StoryDebug.hpp"
+#endif
 #include "FixSettings.hpp"
 
 export module startup;
@@ -30,12 +33,19 @@ namespace
     {
         if (path)
         {
+#ifdef ASI_OVERLAY
+            if (!std::strcmp(path, StartStory)) StoryDebug::StartStory();
+            if (!std::strcmp(path, StoryMenu)) StoryDebug::EndStory();
+#endif
             if (FixSettings().Bool("MAIN.SkipIntro") &&
                 (!std::strcmp(path, "^.^.legal_screen_activity_sentinel.stinger") || !std::strcmp(path, "^.legal_screen")))
                 return ParsePathHook.unsafe_call(out, AfterLegalScreen);
 
             if (FixSettings().Bool("MAIN.SkipMenu") && !MenuSkipped && !std::strcmp(path, StoryMenu))
             {
+#ifdef ASI_OVERLAY
+                StoryDebug::StartStory();
+#endif
                 MenuSkipped = true;
                 MenuLink = out;
                 return ParsePathHook.unsafe_call(out, StartStory);
@@ -53,8 +63,10 @@ public:
     {
         FusionFix::onInitEvent() += []()
         {
+#ifndef ASI_OVERLAY
             if (!FixSettings().Bool("MAIN.SkipIntro") && !FixSettings().Bool("MAIN.SkipMenu"))
                 return;
+#endif
 
             // The boot flow's path parser: splits a path at its dots and hashes every part
             auto pattern = hook::pattern("48 8B C4 48 89 58 08 48 89 68 18 48 89 70 20 57 41 56 41 57 48 83 EC 60 48 8B EA C6 40 A8 00 4C 8B F9 4C 8B F2 48 83 CB FF");

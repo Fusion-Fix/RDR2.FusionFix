@@ -160,6 +160,16 @@ project "RDR2.FusionFix"
 
    includedirs { "external/FusionFixUtils/include", "external/FusionFixUtils" }
    files { "external/FusionFixUtils/include/gameref.hpp", "external/FusionFixUtils/include/callbacks.h" }
+   includedirs { "external/FusionFixUtils/imgui" }
+   filter "configurations:Debug"
+      defines { "ASI_OVERLAY", "IMGUI_IMPL_VULKAN_NO_PROTOTYPES", "VK_USE_PLATFORM_WIN32_KHR" }
+      includedirs { "external/FusionFixUtils/overlay/vulkan-headers" }
+      files { "external/FusionFixUtils/imgui/backends/imgui_impl_vulkan.cpp" }
+      files { "external/FusionFixUtils/imgui/imgui.cpp", "external/FusionFixUtils/imgui/imgui_draw.cpp", "external/FusionFixUtils/imgui/imgui_tables.cpp", "external/FusionFixUtils/imgui/imgui_widgets.cpp" }
+      files { "external/FusionFixUtils/imgui/backends/imgui_impl_win32.cpp", "external/FusionFixUtils/imgui/backends/imgui_impl_dx12.cpp" }
+   filter { "configurations:Release", "files:external/FusionFixUtils/imgui/**" }
+      excludefrombuild "On"
+   filter {}
    includedirs { "external/hooking" }
    includedirs { "external/injector/include" }
    includedirs { "external/injector/safetyhook/include" }
