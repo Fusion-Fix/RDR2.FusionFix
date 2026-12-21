@@ -20,6 +20,7 @@ namespace StoryDebug::vk
     VkSwapchainKHR chain{};
     VkExtent2D extent{};
     VkFormat format{};
+    VkImageUsageFlags usage{};
     std::vector<VkImage> images;
 
     PFN_vkVoidFunction load(const char* name, void*)
@@ -118,6 +119,7 @@ namespace StoryDebug::vk
             chain = *out;
             extent = info->imageExtent;
             format = info->imageFormat;
+            usage = info->imageUsage;
             images = std::move(next);
             Bind(window, &vulkan);
             return result;
@@ -167,7 +169,7 @@ namespace StoryDebug::vk
                     if (current == &vulkan && LiveFrame())
                     {
                         asi_overlay::VulkanOverlay::Target target{ instance, physical, device, graphics, family,
-                            chain, format, extent, images, load, nullptr };
+                            chain, format, extent, images, load, nullptr, usage };
                         done = vulkan.Present(window, host, target, info->pImageIndices[0],
                             { info->pWaitSemaphores, info->waitSemaphoreCount }, queue);
                     }
